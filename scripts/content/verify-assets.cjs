@@ -9,7 +9,7 @@ function verifyContentAssets(root, exported) {
   if (!media.length) throw Error('Kein ausgeliefertes Medium vorhanden.');
   // Web lädt seit September /content/<sha256> aus dem public-Spiegel.
   // Native verwendet weiterhin Metros MD5-Assetmanifest.
-  const nativeAssets = Object.fromEntries(['ios', 'android'].map(platform => [platform,
+  const nativeAssets = Object.fromEntries(['ios'].map(platform => [platform,
     new Map((metadata.fileMetadata[platform]?.assets ?? []).map(item => [
       `${path.posix.basename(item.path.replaceAll('\\', '/'))}.${item.ext}`, item.path,
     ])),
@@ -26,7 +26,7 @@ function verifyContentAssets(root, exported) {
     const ext = path.extname(entry.asset);
     const stem = path.basename(entry.asset, ext);
     if (!webBundle.includes(stem)) throw Error('Web-Verweis fehlt: ' + entry.id);
-    for (const platform of ['ios', 'android', 'web']) {
+    for (const platform of ['ios', 'web']) {
       let file;
       if (platform === 'web') {
         file = path.join(exported, 'content', entry.asset);
@@ -39,7 +39,7 @@ function verifyContentAssets(root, exported) {
     }
   }
   return { verifiedAt: new Date().toISOString(),
-    scope: 'Actual checked-in automatically checked media, byte-identical in iOS/Android Expo asset manifests and the Web export. Hermes exports are not signed AAB/IPA files or physical device playback.',
+    scope: 'Actual checked-in automatically checked media, byte-identical in the iOS Expo asset manifest and the Web export. Hermes exports are not signed IPA files or physical device playback.',
     media: media.length, rows };
 }
 
@@ -48,6 +48,6 @@ if (require.main === module) {
   const report = verifyContentAssets(root, path.resolve(process.argv[2] ?? 'build-verification/production'));
   fs.mkdirSync(path.join(root, 'pipeline/reports'), { recursive: true });
   fs.writeFileSync(path.join(root, 'pipeline/reports/asset-bundling-verification.json'), JSON.stringify(report, null, 2) + '\n');
-  console.log(JSON.stringify({ media: report.media, byteComparisons: report.rows.length, platforms: ['ios', 'android', 'web'], allIdentical: true }, null, 2));
+  console.log(JSON.stringify({ media: report.media, byteComparisons: report.rows.length, platforms: ['ios', 'web'], allIdentical: true }, null, 2));
 }
 module.exports = { verifyContentAssets };

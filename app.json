@@ -7,6 +7,7 @@
     "icon": "./assets/images/icon.png",
     "scheme": "sprachbluete",
     "userInterfaceStyle": "automatic",
+    "platforms": ["ios", "web"],
     "ios": {
       "icon": "./assets/images/icon.png",
       "bundleIdentifier": "com.sprachbluete.app",
@@ -15,27 +16,6 @@
         "CFBundleAllowMixedLocalizations": true,
         "NSPhotoLibraryUsageDescription": "Sprachblüte does not access your photo library. A built-in system component requires this description."
       }
-    },
-    "android": {
-      "adaptiveIcon": {
-        "backgroundColor": "#0B1628",
-        "foregroundImage": "./assets/images/android-icon-foreground.png",
-        "backgroundImage": "./assets/images/android-icon-background.png",
-        "monochromeImage": "./assets/images/android-icon-monochrome.png"
-      },
-      "predictiveBackGestureEnabled": false,
-      "package": "com.sprachbluete.app",
-      "permissions": [
-        "android.permission.RECORD_AUDIO",
-        "android.permission.MODIFY_AUDIO_SETTINGS"
-      ],
-      "blockedPermissions": [
-        "android.permission.SYSTEM_ALERT_WINDOW",
-        "android.permission.READ_EXTERNAL_STORAGE",
-        "android.permission.WRITE_EXTERNAL_STORAGE",
-        "android.permission.USE_BIOMETRIC",
-        "android.permission.USE_FINGERPRINT"
-      ]
     },
     "web": {
       "output": "static",

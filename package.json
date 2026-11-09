@@ -53,7 +53,6 @@
   },
   "scripts": {
     "start": "expo start --max-workers 2",
-    "android": "expo run:android",
     "ios": "expo run:ios",
     "web": "expo start --web --max-workers 2",
     "lint": "expo lint",
@@ -81,8 +80,7 @@
     "pipeline:release": "node scripts/release-pipeline.cjs",
     "content:tone-tool": "node scripts/build-tone-tool.cjs --check",
     "audit:structure": "node scripts/audit-structure.cjs",
-    "web:content": "node scripts/sync-web-content.cjs",
-    "e2e:android": "node scripts/e2e/lauf.cjs"
+    "web:content": "node scripts/sync-web-content.cjs"
   },
   "private": true,
   "license": "PolyForm-Noncommercial-1.0.0",

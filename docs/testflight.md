@@ -24,8 +24,7 @@ dass sie öffentlich im App Store steht.
 **Kosten:** Apple Developer Program 99 € pro Jahr (USA: 99 US-$). Das Expo-Konto
 ist kostenlos; der kostenlose Plan hat ein monatliches Kontingent an
 Cloud-Builds und eine langsamere Warteschlange (aktuelle Grenzen:
-[expo.dev/pricing](https://expo.dev/pricing)). Für Android über Google Play
-kommen einmalig 25 US-$ dazu (siehe unten).
+[expo.dev/pricing](https://expo.dev/pricing)).
 
 **Wichtig:** Passwörter und Bestätigungscodes gibst du immer selbst ein, direkt
 im Terminal oder im Browser. Claude darf und soll das nicht für dich tun.
@@ -300,37 +299,6 @@ iOS-Punkt)
       einer Aufnahme.
 
 Erst nach dieser Abnahme die Store-Unterlagen angehen (siehe „Offene Punkte“).
-
-## Android-Tester
-
-Zwei Wege:
-
-**APK direkt (einfach, ohne Google-Konto)** über das vorhandene Profil
-`preview` (Medien eingebettet):
-
-```bash
-eas build -p android --profile preview
-```
-
-Am Ende zeigt das Terminal einen Link und QR-Code zur Build-Seite. Diesen Link
-an Tester schicken. Sie öffnen ihn auf dem Android-Handy, laden die APK (gut
-400 MB) und erlauben beim Installieren „Apps aus unbekannten Quellen“ für
-ihren Browser. Updates: neuen Build bauen, neuen Link schicken; die App wird
-darüber installiert, der Lernstand bleibt.
-
-**Google Play interner Test (bis 100 Tester)**
-
-- Google-Play-Console-Konto: einmalig 25 US$, mit Identitätsprüfung.
-- Dafür ist **Weg B (Sprachpakete)** Pflicht: Google Play begrenzt die
-  Downloadgröße des App-Grundpakets (je nach Stand der Google-Hilfe 200 bzw.
-  500 MB); eine App mit allen eingebetteten Medien passt nicht sicher hinein.
-  Das Profil `production` baut das nötige App-Bundle (AAB) ohne Medien.
-- Den ersten Build musst du in der Play Console von Hand hochladen
-  (Internes Testen → Neuer Release). Für spätere Uploads mit
-  `eas submit -p android` braucht es einen Google-Dienstkonto-Schlüssel.
-- Neue private Entwicklerkonten müssen vor der Veröffentlichung im Play Store
-  einen geschlossenen Test mit mindestens 12 Testern über 14 Tage machen. Für
-  den internen Test gilt das nicht.
 
 ## Offene Punkte für dich
 

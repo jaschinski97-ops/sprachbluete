@@ -36,15 +36,9 @@ const icon = `<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024"
   <rect width="1024" height="1024" fill="url(#himmel)"/>
   <circle cx="${BL.cx}" cy="${BL.cy}" r="400" fill="url(#schein)"/>
   ${bluete(BL)}${blase(BB)}</svg>`;
-// Android: Vordergrund transparent, im sicheren Kreis (66 %), Hintergrund nur Himmel, Monochrom einfarbig.
-const vg = (inhalt) => `<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">${defs}<g transform="translate(512 512) scale(0.66) translate(-512 -512)">${inhalt}</g></svg>`;
-const fore = vg(bluete(BL) + blase(BB));
-const mono = vg(bluete({ ...BL, einfarbig: '#FFFFFF' }) + blase({ ...BB, einfarbig: '#FFFFFF' }));
-const back = `<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 1024 1024">${defs}<rect width="1024" height="1024" fill="url(#himmel)"/><circle cx="486" cy="480" r="400" fill="url(#schein)"/></svg>`;
 const splash = `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="600" viewBox="0 0 1024 1024">${defs}${bluete(BL)}${blase(BB)}</svg>`;
 const out = process.argv[2];
 const render = (svg, name, w) => fs.writeFileSync(`${out}/${name}`, new Resvg(svg, { fitTo: { mode: 'width', value: w } }).render().asPng());
-render(icon, 'icon.png', 1024); render(fore, 'android-icon-foreground.png', 1024); render(mono, 'android-icon-monochrome.png', 1024);
-render(back, 'android-icon-background.png', 512); render(splash, 'splash-icon.png', 600); render(icon, 'favicon.png', 48);
+render(icon, 'icon.png', 1024); render(splash, 'splash-icon.png', 600); render(icon, 'favicon.png', 48);
 fs.writeFileSync(`${out}/logo.svg`, icon);
 console.log('ok');

@@ -3,7 +3,7 @@
 ThaiSpeaker ist eine React-Native-App mit Expo. TypeScript übernimmt dabei die
 Rolle deiner Python- oder C++-Quelldateien. React beschreibt die Oberfläche aus
 kleinen wiederverwendbaren Bausteinen. Expo liefert Werkzeuge zum Starten und
-Bauen für iPhone, Android und Browser.
+Bauen für iPhone und Browser.
 
 ```text
 ThaiSpeaker/

@@ -16,11 +16,11 @@ test('Produktionsgate prüft Ordner-Index und alte Route gleich streng', t => {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, data);
   }
-  for (const platform of ['ios', 'android', 'web']) {
+  for (const platform of ['ios', 'web']) {
     write(`${platform}/entry-test.js.map`, JSON.stringify({ sources: ['/src/app/index.tsx'] }));
   }
   write('settings/index.html', '<main>Einstellungen</main>');
-  assert.equal(verify(root).checked.length, 3);
+  assert.equal(verify(root).checked.length, 2);
   write('settings/index.html', '<input type="password">');
   assert.throws(() => verify(root), /Eingabefeld/);
   fs.unlinkSync(path.join(root, 'settings/index.html'));
@@ -38,7 +38,7 @@ test('Produktionsgate: Sprachdateien nur aus einem Katalogstand', t => {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, data);
   }
-  for (const platform of ['ios', 'android', 'web']) write(`${platform}/entry-test.js.map`, JSON.stringify({ sources: [] }));
+  for (const platform of ['ios', 'web']) write(`${platform}/entry-test.js.map`, JSON.stringify({ sources: [] }));
   write('settings.html', '<main/>');
   write('assets/catalog/th.abc.catalog', JSON.stringify({ format: 2, language: 'th', sourceCatalogSha256: 'a' }));
   write('assets/catalog/th-de.abc.catalog', JSON.stringify({ format: 2, language: 'th', ui: 'de', sourceCatalogSha256: 'a' }));

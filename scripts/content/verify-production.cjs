@@ -25,7 +25,7 @@ function verifyCatalogFiles(files, catalogSha) {
 function verify(root, { catalogSha } = {}) {
   const files = filesUnder(root);
   const maps = files.filter((file) => /entry-.*\.(js|hbc)\.map$/.test(file));
-  if (maps.length !== 3) throw Error('Die drei Produktions-Source-Maps für Web, Android und iOS fehlen.');
+  if (maps.length !== 2) throw Error('Die zwei Produktions-Source-Maps für Web und iOS fehlen.');
   const checked = [];
   for (const file of maps) {
     const map = JSON.parse(fs.readFileSync(file, 'utf8'));

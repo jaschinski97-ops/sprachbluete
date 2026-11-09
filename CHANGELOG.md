@@ -1,5 +1,19 @@
 # Changelog
 
+## 09.11.2026 (Android entfernt, Abschlussplan)
+
+- Android ist eingestellt (Nutzerentscheidung 09.11.2026) und wurde aus dem Projekt entfernt:
+  - Gelöscht: der Ordner `android/` (2,7 GB, gitignored, von `expo prebuild` erzeugt, enthielt nur den Standard-`debug.keystore`), `measurements/` (19 MB Ausgaben der Emulator-Klick-Tests), `store/google-play/` und `store/screenshots/android/` (Google-Play-Texte, Symbol, Kopfgrafik, Screenshots), `scripts/e2e/` (Klick-Tests), `scripts/measure-android-start.sh`, `docs/klick-tests.md` und die drei `android-icon-*.png`.
+  - `app.json`: der `android`-Block ist weg, dafür `"platforms": ["ios", "web"]`, damit `expo export` Android nicht mehr mitbaut. Das Plugin-Feld `recordAudioAndroid` bleibt, weil `microphone-capture.test.ts` es liest.
+  - `eas.json`: die `android`-Blöcke der Profile `development`, `preview` und `production` sind weg. Die übrigen Profile sind unverändert.
+  - `package.json`: die Skripte `android` und `e2e:android` sind weg.
+  - `scripts/logo.cjs` erzeugt keine Android-Icons mehr. `verify-assets.cjs` und `verify-production.cjs` (mit Tests) prüfen nur noch iOS und Web.
+  - Doku angepasst: `AGENTS.md`, `README.md`, `store/README.md` (Abschnitt Google Play entfernt), `docs/testflight.md` (Abschnitt Android-Tester entfernt), `docs/ordnerstruktur-einstieg.md`. Ältere Protokolle (`docs/PROGRESS.md`, `docs/release-candidate-2026-09-30.md`, dieser Changelog) bleiben unverändert.
+  - Nicht angefasst: Kommentare und `Platform.OS === 'android'`-Zweige in `src/`, darunter geschützte Dateien (`backup.ts`, `storage/backend.ts`, `catalog-loader.ts`), sowie Android-Erwähnungen in `metro-content-assets.cjs` und `app-catalog-files.cjs`. Sie laufen auf iOS und im Web nie.
+  - `.gitignore` und `eslint.config.js` ignorieren `android/` weiterhin, falls der Ordner je wieder erzeugt wird.
+  - Außerhalb des Projekts liegen noch JDK, Android SDK, Emulator und Gradle-Cache (zusammen rund 21 GB).
+- Neue Dokumente: `docs/forschung-und-app.md` (welche Forschungsbefunde in der App stecken, Gewichtung Führung gegen Lernlogik gegen Daten, Lücken, gemessene Zahlen) und `docs/abschluss.md` (Versprechen, Nicht-Ziele, zwei Tore, Wartungsmodus, Parkplatz-Liste). Eine Prüfung durch Muttersprachler ist bewusst nicht Teil des Plans (Nutzerentscheidung).
+
 ## 09.11.2026 (Update 1.2.0: alle neun Lernsprachen, neues Aussehen)
 
 - Hörclips komplett: Der Audio-Lauf des Nutzers hat Portugiesisch, Italienisch und Japanisch vertont (Wörter, Beispielsätze, Dialogzeilen) und 6 Thai-Clips nachgeliefert. Insgesamt 12.371 neue Clips, Katalog jetzt 91 MiB.

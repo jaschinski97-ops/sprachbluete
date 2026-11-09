@@ -60,8 +60,8 @@ npx tsc --noEmit && npx jest --maxWorkers=6 --testPathIgnorePatterns=/.claude/  
 npm run test:scripts                                 # Tests der Skripte
 ```
 
-Native Builds: `npm run ios` / `npm run android` oder `eas build`
-(Profile in `eas.json`).
+Native Builds: `npm run ios` oder `eas build` (Profile in `eas.json`).
+Android gibt es seit 09.11.2026 nicht mehr.
 
 ## Inhalte erzeugen und ausliefern
 

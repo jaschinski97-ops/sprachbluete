@@ -1,5 +1,10 @@
 # Changelog
 
+## 10.11.2026 (Android-Werkzeuge vom Rechner gelöscht)
+
+- Auf Wunsch des Nutzers gelöscht: das Android SDK (`~/Android`, 7,8 GB) und der Emulator samt Werkzeugen (`~/.android`, rund 8,5 GB, darin nur das AVD `ThaiSpeaker_API36`). Vorher geprüft: keine Symlinks, keine Schlüssel oder APKs, kein laufender Emulator- oder Gradle-Prozess.
+- Nicht gelöscht: `~/.gradle` (rund 4 GB) und die JDKs 17 und 21 unter `~/.local/jdks`. Sprachblüte braucht sie nicht, aber ein weiteres Gradle-Projekt (Rick-and-Morty-Mod) im Home-Verzeichnis könnte sie nutzen. Die Android-Zeilen in `~/.bashrc` (JAVA_HOME, ANDROID_HOME, PATH) bleiben und zeigen teils ins Leere.
+
 ## 09.11.2026 (Android entfernt, Abschlussplan)
 
 - Android ist eingestellt (Nutzerentscheidung 09.11.2026) und wurde aus dem Projekt entfernt:

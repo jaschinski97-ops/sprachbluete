@@ -268,6 +268,20 @@ describe('validateBackupDocument', () => {
     if (!result.ok) expect(result.reason).toMatch(/Lernprotokoll.*Eintrag 1/);
   });
 
+  it('nimmt den gemerkten Stand einer nicht-deutschen Oberfläche an (en_to_es)', () => {
+    const doc = validDocument();
+    doc.data.profile = { language: 'es', review: { direction: 'en_to_es', mode: 'cards' }, conversation: null };
+    const result = validateBackupDocument(doc);
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.data.profile?.review?.direction).toBe('en_to_es');
+  });
+
+  it('lehnt eine unbekannte Richtung im gemerkten Stand ab', () => {
+    const doc = validDocument();
+    doc.data.profile.review.direction = 'xx_to_es';
+    expect(validateBackupDocument(doc).ok).toBe(false);
+  });
+
   it('lehnt ein beschädigtes Profil ab', () => {
     const doc = validDocument();
     doc.data.profile.conversation = 'xx_to_de';

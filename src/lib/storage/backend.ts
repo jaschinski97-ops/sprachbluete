@@ -15,6 +15,14 @@ const DB_NAME = 'thai-lernbegleiter.db';
 
 class SQLiteDataStore implements DataStore {
   private db: SQLite.SQLiteDatabase | null = null;
+  /**
+   * Läuft gerade eine Transaktion aus `withTransactionAsync`? SQLite kennt
+   * keine verschachtelten Transaktionen: Ein zweites `BEGIN` scheitert, und
+   * das `ROLLBACK` von expo-sqlite nimmt dann die äußere Arbeit zurück. So
+   * scheiterte jede Wiederherstellung einer Sicherung (`putMany` innerhalb
+   * von `transact`, Fund 17.11.2026).
+   */
+  private offen = false;
 
   async init(): Promise<void> {
     if (this.db) return;
@@ -49,10 +57,17 @@ class SQLiteDataStore implements DataStore {
    * hineingeraten. Deshalb ruft `transact` das hier nur unter der Store-Sperre.
    */
   async withTransactionAsync<T>(work: () => Promise<T>): Promise<T> {
+    // Schon in einer Transaktion: mitlaufen statt ein zweites BEGIN (siehe `offen`).
+    if (this.offen) return work();
     let result: T | undefined;
-    await this.requireDb().withTransactionAsync(async () => {
-      result = await work();
-    });
+    this.offen = true;
+    try {
+      await this.requireDb().withTransactionAsync(async () => {
+        result = await work();
+      });
+    } finally {
+      this.offen = false;
+    }
     return result as T;
   }
 
@@ -95,7 +110,9 @@ class SQLiteDataStore implements DataStore {
     const db = this.requireDb();
     // Eine Transaktion statt N einzelner Schreibvorgänge — beim Einspielen des
     // Vokabel-Grundstocks (Phase 2) macht das den Unterschied.
-    await db.withTransactionAsync(async () => {
+    // Innerhalb von `transact` (Wiederherstellung) läuft sie in dessen
+    // Transaktion mit.
+    await this.withTransactionAsync(async () => {
       const statement = await db.prepareAsync(
         'INSERT OR REPLACE INTO documents (collection, id, value) VALUES (?, ?, ?)'
       );

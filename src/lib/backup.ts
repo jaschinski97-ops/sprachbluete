@@ -274,8 +274,9 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
  * RICHTUNGEN: `en_to_es` & Co. tragen eigene Kartenzustände, und der Import
  * darf eine Sicherung eines Kreuz-Lernstands nicht still verlieren. SEIT DEM
  * AR-PILOTEN AUCH ar_to_* — eine Sicherung mit arabischen Brücken-Karten
- * bleibt verwertbar. Profil und Gesprächs-Richtung bleiben bewusst bei
- * `isKnownDirection` (de-geankert) — sie speichern nur den Bestand.
+ * bleibt verwertbar. Die Gesprächs-Richtung des Profils bleibt bei
+ * `isKnownDirection` (de-geankert); der gemerkte Lernstand (`review`) nimmt
+ * seit 17.11.2026 jede Paar-Richtung.
  */
 function isValidCard(entry: unknown): boolean {
   if (!isPlainObject(entry)) return false;
@@ -312,7 +313,10 @@ function isValidProfile(value: unknown): value is LearnerProfile {
   if (!isLanguageCode(value.language)) return false;
   if (value.review !== null) {
     if (!isPlainObject(value.review)) return false;
-    if (!isKnownDirection(value.review.direction)) return false;
+    // Jede Lernrichtung, wie das Profil sie speichert (`ReviewSpot`): Mit
+    // `isKnownDirection` wurde jede Sicherung einer nicht-deutschen
+    // Oberfläche (`en_to_es`) als beschädigt abgelehnt (Fund 17.11.2026).
+    if (!isPairDirection(value.review.direction)) return false;
     if (typeof value.review.mode !== 'string') return false;
   }
   if (value.conversation !== null && !isKnownDirection(value.conversation)) return false;

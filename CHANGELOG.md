@@ -1,5 +1,11 @@
 # Changelog
 
+## 17.11.2026 (Zwei Fehler beim Zurückholen von Sicherungen)
+
+- Geschützter Bereich „Speicherung der Lernstände“, mit Freigabe des Nutzers geändert (`backend.ts`, `backup.ts`; Schutzstand neu eingetragen).
+- iPhone: Das Zurückholen einer Sicherung (automatische Sicherung und Datei-Import) scheiterte immer. `applyBackupToStore` läuft in einer Transaktion, und `putMany` des SQLite-Speichers öffnete darin eine zweite; SQLite lehnt das ab, das Rollback nahm alles zurück. Der Lernstand blieb dabei erhalten. Jetzt merkt sich `SQLiteDataStore`, ob eine Transaktion offen ist, und `putMany` läuft in ihr mit. Neuer Test `storage/backend.test.ts` gegen eine Nachbildung von `expo-sqlite` mit dem Transaktionsverhalten von SQLite (vorher lief kein Test über das native Backend). Am Gerät noch nicht geprüft.
+- Alle Plattformen: Sicherungen einer nicht-deutschen App-Sprache wurden als „Lernprofil beschädigt“ abgelehnt, weil die Prüfung für den gemerkten Stand nur Richtungen mit Deutsch zuließ (`en_to_es` fiel durch). Die Prüfung nimmt jetzt jede Lernrichtung, wie das Profil sie speichert.
+
 ## 10.11.2026 (Android-Werkzeuge vom Rechner gelöscht)
 
 - Auf Wunsch des Nutzers gelöscht: das Android SDK (`~/Android`, 7,8 GB) und der Emulator samt Werkzeugen (`~/.android`, rund 8,5 GB, darin nur das AVD `ThaiSpeaker_API36`). Vorher geprüft: keine Symlinks, keine Schlüssel oder APKs, kein laufender Emulator- oder Gradle-Prozess.

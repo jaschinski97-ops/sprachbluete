@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { Text, TextInput } from 'react-native';
+import { Platform, Text, TextInput } from 'react-native';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 
 import { DictationRunner } from './dictation-runner';
@@ -353,6 +353,70 @@ describe('ProductionRunner (S-3)', () => {
     expect(mockRateCard).toHaveBeenCalledTimes(1);
     expect(mockRecordDrill).toHaveBeenCalledTimes(1);
   });
+
+  test('shows palette toggle for fr, diff on wrong answer, and iOS offline explanation for missing language', async () => {
+    const originalOs = Platform.OS;
+    Platform.OS = 'ios';
+    mockProduktionsAufgaben.mockResolvedValueOnce([
+      { id: 'pf1', vocabId: 'vf1', art: 'wort', bedeutung: 'wo', ziel: 'où' },
+    ]);
+    mockErkennen.mockImplementationOnce(async ({ onFehler }: { onFehler?: (f: string) => void }) => {
+      onFehler?.('sprache-fehlt');
+      return null;
+    });
+    try {
+      await act(async () => {
+        tree = create(<ProductionRunner direction="de_to_fr" onExit={() => {}} />);
+      });
+      expect(findButton(`${d('writing.paletteToggle')} · +`)).toBeTruthy();
+      await act(async () => {
+        findButton(d('production.speakA11y'))!.props.onPress();
+      });
+      expect(JSON.stringify(tree!.toJSON())).toContain(
+        d('recognition.iosOfflineExplain').replace('{{language}}', 'Französisch')
+      );
+      await act(async () => {
+        tree!.root.findByType(TextInput).props.onChangeText('ici');
+      });
+      await act(async () => {
+        findButton(d('dictation.check'))!.props.onPress();
+      });
+      const json = JSON.stringify(tree!.toJSON());
+      expect(json).toContain(d('roleplay.answer'));
+      expect(json).toContain('ici');
+      expect(json).toContain('où');
+      // Keine doppelte subtitle-Musterlösung neben ProductionDiff.
+      const subtitleTargets = tree!.root.findAll(
+        (node) => node.props?.type === 'subtitle' && node.props?.children === 'où'
+      );
+      expect(subtitleTargets).toHaveLength(0);
+      // Selbstbewertung als farbige Pills (backgroundColor gesetzt).
+      const goodBtn = findButton(d('rating.a11y').replace('{{label}}', d('rating.good')))!;
+      expect(JSON.stringify(goodBtn.findAll(() => true).map((n) => n.props?.style))).toContain('#ddffdd');
+    } finally {
+      Platform.OS = originalOs;
+    }
+  });
+
+  test('does not duplicate target as subtitle on accent hint in ProductionRunner', async () => {
+    mockProduktionsAufgaben.mockResolvedValueOnce([
+      { id: 'pf2', vocabId: 'vf2', art: 'satz', bedeutung: 'Danke für den Kaffee', ziel: 'Merci pour le café' },
+    ]);
+    await act(async () => {
+      tree = create(<ProductionRunner direction="de_to_fr" onExit={() => {}} />);
+    });
+    await act(async () => {
+      tree!.root.findByType(TextInput).props.onChangeText('Merci pour le cafe');
+    });
+    await act(async () => {
+      findButton(d('dictation.check'))!.props.onPress();
+    });
+    const subtitleTargets = tree!.root.findAll(
+      (node) => node.props?.type === 'subtitle' && node.props?.children === 'Merci pour le café'
+    );
+    expect(subtitleTargets).toHaveLength(0);
+    expect(JSON.stringify(tree!.toJSON())).toContain('Merci pour le café');
+  });
 });
 
 describe('DictationRunner (S-4 & L-4)', () => {
@@ -449,6 +513,32 @@ describe('DictationRunner (S-4 & L-4)', () => {
     });
     expect(mockSlowPlayer.remove).toHaveBeenCalled();
   });
+
+  test('hides task.roman when language is Latin or roman equals text', async () => {
+    mockBuildDictationSession.mockReturnValue([
+      {
+        id: 'd-latin',
+        vocabId: 'vl1',
+        language: 'en',
+        direction: 'de_to_en',
+        text: 'Hello world.',
+        german: 'Hallo Welt.',
+        meaning: 'Hallo Welt.',
+        roman: 'legacy-latin-roman',
+        focus: 'greeting',
+      },
+    ]);
+    await act(async () => {
+      tree = create(<DictationRunner language="en" direction="de_to_en" onExit={() => {}} />);
+    });
+    await act(async () => {
+      tree!.root.findByType(TextInput).props.onChangeText('Hello world.');
+    });
+    await act(async () => {
+      findButton(d('dictation.checkA11y'))!.props.onPress();
+    });
+    expect(JSON.stringify(tree!.toJSON())).not.toContain('legacy-latin-roman');
+  });
 });
 
 describe('WritingRunner (S-4 & S-15)', () => {
@@ -502,6 +592,62 @@ describe('WritingRunner (S-4 & S-15)', () => {
     });
     expect(mockSubmitWriting).toHaveBeenCalledTimes(1);
   });
+
+  test('hides accent hint for fr/pt/it without accent chars and uses semantic feedback border colors', async () => {
+    mockBuildWritingSession.mockResolvedValueOnce({
+      direction: 'de_to_fr',
+      prompts: [
+        {
+          id: 'wf1',
+          vocabId: 'vf1',
+          direction: 'de_to_fr',
+          language: 'fr',
+          shown: 'Hallo',
+          solution: 'bonjour',
+          targets: ['bonjour'],
+          extras: [],
+        },
+        {
+          id: 'wf2',
+          vocabId: 'vf2',
+          direction: 'de_to_fr',
+          language: 'fr',
+          shown: 'wo',
+          solution: 'où',
+          targets: ['où'],
+          extras: [],
+        },
+      ],
+    } as unknown as WritingSession);
+    mockSubmitWriting.mockResolvedValueOnce({
+      prompt: { id: 'wf1', vocabId: 'vf1', solution: 'bonjour', extras: [] },
+      given: 'bonjr',
+      assisted: false,
+      rating: 1,
+      verdict: { correct: false, exact: false, typo: false, mistake: 'different', message: { key: 'writing.mistakeDifferent' }, matched: 'bonjour', distance: 2 },
+    });
+
+    await act(async () => {
+      tree = create(<WritingRunner direction="de_to_fr" onExit={() => {}} />);
+    });
+    expect(JSON.stringify(tree!.toJSON())).toContain(
+      d('writing.promptGeneric').replace('{{language}}', 'Französisch')
+    );
+    await act(async () => {
+      findButton(d('writing.checkA11y'))!.props.onPress();
+    });
+    const feedbackBoxes = tree!.root.findAll((node) => {
+      const style = Array.isArray(node.props?.style)
+        ? Object.assign({}, ...node.props.style.filter(Boolean))
+        : node.props?.style;
+      return style?.borderWidth === 2 && style?.borderColor === '#cc0000';
+    });
+    expect(feedbackBoxes.length).toBeGreaterThanOrEqual(1);
+    await act(async () => {
+      findButton(d('common.next'))!.props.onPress();
+    });
+    expect(JSON.stringify(tree!.toJSON())).toContain(d('writing.promptFr'));
+  });
 });
 
 describe('WordListRunner (S-15)', () => {
@@ -520,6 +666,58 @@ describe('WordListRunner (S-15)', () => {
     });
     expect(mockBuildWordList).toHaveBeenCalledTimes(2);
     expect(JSON.stringify(tree!.toJSON())).toContain(d('writing.noneForDirection'));
+  });
+
+  test('shows verdict message, correct article, and semantic border colors in word mode', async () => {
+    mockBuildWordList.mockResolvedValueOnce({
+      direction: 'en_to_de',
+      available: 1,
+      items: [
+        {
+          vocabId: 'de-haus',
+          direction: 'en_to_de',
+          word: 'das Haus',
+          roman: null,
+          meaning: 'house',
+          writing: {
+            id: 'w-de-haus',
+            vocabId: 'de-haus',
+            direction: 'en_to_de',
+            language: 'de',
+            shown: 'house',
+            shownHint: null,
+            solution: 'das Haus',
+            targets: ['das Haus'],
+            extras: [],
+          },
+        },
+      ],
+    });
+    await act(async () => {
+      tree = create(<WordListRunner direction="en_to_de" onExit={() => {}} />);
+    });
+    await act(async () => {
+      findButton(d('wordList.modeWord'))!.props.onPress();
+    });
+    await act(async () => {
+      findButton(d('wordList.start'))!.props.onPress();
+    });
+    await act(async () => {
+      tree!.root.findByType(TextInput).props.onChangeText('der Haus');
+    });
+    await act(async () => {
+      findButton(d('wordList.check'))!.props.onPress();
+    });
+    const json = JSON.stringify(tree!.toJSON());
+    expect(json).toContain(d('writing.mistakeArticleWrong'));
+    expect(json).toContain(d('writing.correctArticle').replace('{{article}}', 'das'));
+    const errorRows = tree!.root.findAll((node) => {
+      const style = Array.isArray(node.props?.style)
+        ? Object.assign({}, ...node.props.style.filter(Boolean))
+        : node.props?.style;
+      return style?.borderWidth === 1 && style?.borderColor === '#cc0000';
+    });
+    expect(errorRows.length).toBeGreaterThanOrEqual(1);
   });
 });
 

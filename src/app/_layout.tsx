@@ -12,6 +12,7 @@ import { useAutomaticBackup } from '@/hooks/use-automatic-backup';
 import { useColorScheme } from '@/hooks/use-color-scheme';
 import { meldeAktivitaet } from '@/lib/aktivitaet';
 import { loadErscheinung } from '@/lib/appearance';
+import { loadReadingAid } from '@/lib/reading-aid';
 import { restorePlaybackAudioMode } from '@/lib/audio-mode';
 import { installClipLookup } from '@/lib/clips/lookup';
 import { setCatalogUiLanguage } from '@/lib/content/catalog-languages';
@@ -29,6 +30,8 @@ installClipLookup();
 // Tag/Nacht-Wahl aus den Einstellungen so früh wie möglich übernehmen —
 // der native Splash deckt die ersten Bilder ab (23.10.2026).
 void loadErscheinung().catch(() => {});
+// Lesehilfe (Umschrift/Pinyin/Romaji) aus den Einstellungen übernehmen; Standard ist an.
+void loadReadingAid().catch(() => {});
 
 // iOS: Wiedergabe auch bei Stumm-Schalter (Sprachlern-App — sonst wirkt
 // jeder Anhören-Knopf kaputt). Siehe lib/audio-mode.ts.

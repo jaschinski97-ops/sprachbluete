@@ -22,7 +22,7 @@ export function LearningStagePicker({ value, onChange, disabled = false, counts 
   const { t } = useLocale();
   const colors = useTheme();
   return (
-    <View role="radiogroup" accessibilityLabel={t('level.choose')} style={[styles.row, { borderColor: colors.backgroundSelected }]}>
+    <View role="radiogroup" accessibilityLabel={t('level.choose')} style={[styles.row, { backgroundColor: colors.backgroundElement, borderColor: colors.cardBorder }]}>
       {LEARNING_STAGES.map((stage) => {
         const selected = stage === value;
         return (

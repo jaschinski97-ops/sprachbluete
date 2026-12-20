@@ -88,6 +88,31 @@ describe('tokenisiereFuerAntippen — Wörter antippen', () => {
     const latinTokens = tokenisiereFuerAntippen('食べる', [ja], true);
     expect(latinTokens.find((token) => token.entry)?.entry?.roman).toBe('たべる · taberu');
   });
+
+  it('übergibt die Quellsprache an Intl.Segmenter statt fest "th"', () => {
+    if (typeof Intl.Segmenter !== 'function') return;
+    const original = Intl.Segmenter;
+    const locales: string[] = [];
+    const SpySegmenter = function (this: unknown, locale?: string | string[], options?: Intl.SegmenterOptions) {
+      locales.push(String(locale));
+      return new original(locale, options);
+    } as unknown as typeof Intl.Segmenter;
+    (Intl as { Segmenter: typeof Intl.Segmenter }).Segmenter = SpySegmenter;
+    try {
+      const zh = { id: 'zh-ni-hao', term: '你好', romanization: 'nǐ hǎo', language: 'zh', german: 'hallo', partOfSpeech: 'expression', syllables: [] } as never;
+      const ja = { id: 'ja-mizu', term: '水', kana: 'みず', romanization: 'mizu', language: 'ja', german: 'Wasser', partOfSpeech: 'noun', syllables: [] } as never;
+      jest.isolateModules(() => {
+        const fresh = require('./reading-texts') as typeof import('./reading-texts');
+        fresh.tokenisiereFuerAntippen('你好世界', [zh], false);
+        fresh.tokenisiereFuerAntippen('水を飲む', [ja], false, 'de', 'ja');
+      });
+      expect(locales).toContain('zh');
+      expect(locales).toContain('ja');
+      expect(locales).not.toContain('th');
+    } finally {
+      (Intl as { Segmenter: typeof Intl.Segmenter }).Segmenter = original;
+    }
+  });
 });
 
 describe('verstaendnisFragen — mechanisch aus der Szene', () => {

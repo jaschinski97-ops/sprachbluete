@@ -10,7 +10,7 @@ import { Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { hasPronunciationClip, isLanguageAvailable, playPronunciationWithStatus, stopPronunciation } from '@/lib/audio';
 import { buildDrillSession, DrillSession, scoreAnswers } from '@/lib/drills/session';
-import { DRILL_META, DrillAnswer, DrillId, DrillQuestion, drillPracticesWords } from '@/lib/drills/types';
+import { DRILL_META, DrillAnswer, DrillId, DrillQuestion, drillPracticesWords, isGrammarSetDrill } from '@/lib/drills/types';
 import { DRILL_KEYS, DRILL_PROMPT_KEYS } from '@/lib/exercise-catalog';
 import { useLocale, type TranslationKey, type UiLanguage } from '@/lib/i18n';
 import { PairDirection, LanguageCode, anchorOf } from '@/lib/languages/types';
@@ -38,6 +38,7 @@ export function DrillRunner({
   language,
   direction,
   stage,
+  onlyVocabIds,
   onExit,
 }: {
   drill: DrillId;
@@ -45,6 +46,8 @@ export function DrillRunner({
   direction?: PairDirection;
   /** Wörter nur aus dieser Stufe (Stufenschalter im Lern-Reiter). */
   stage?: LearningStage;
+  /** Optionaler Kapitel-Filter; fällt bei zu kleinem Pool sauber auf ungefiltert zurück. */
+  onlyVocabIds?: ReadonlySet<string>;
   onExit: () => void;
 }) {
   const meta = DRILL_META[drill];
@@ -56,9 +59,11 @@ export function DrillRunner({
     ? anchorOf(direction)
     : (uiLanguage as UiLanguage);
 
+  const hasVocabFilter = onlyVocabIds !== undefined;
+  const vocabKey = hasVocabFilter ? JSON.stringify([...onlyVocabIds].sort()) : '';
   const [round, setRound] = useState(0);
   const [introduced, setIntroduced] = useState(false);
-  const roundKey = `${drill}:${language}:${direction ?? ''}:${anchor}:${uiLanguage}:${stage ?? ''}:${round}`;
+  const roundKey = `${drill}:${language}:${direction ?? ''}:${anchor}:${uiLanguage}:${stage ?? ''}:${vocabKey}:${round}`;
   const [loaded, setLoaded] = useState<{ key: string; session: DrillSession | null; error: string | null } | null>(null);
   const [progress, setProgress] = useState<{
     key: string;
@@ -86,9 +91,34 @@ export function DrillRunner({
     let cancelled = false;
     answeredKeyRef.current = null;
     advancedKeyRef.current = null;
-    buildDrillSession({ drill, language, direction, anchor, uiLanguage, stage, size: drill === 'polite' ? 5 : undefined, ...(drill === 'tone' ? {
-      isEligible: (entry: import('@/data/vocab-types').VocabEntry) => hasPronunciationClip({ text: entry.term, language: 'th', purpose: 'tone' }),
-    } : {}) }).then((built) => {
+    const baseOptions = {
+      drill,
+      language,
+      direction,
+      anchor,
+      uiLanguage,
+      size: drill === 'polite' ? 5 : undefined,
+      ...(drill === 'tone' ? {
+        isEligible: (entry: import('@/data/vocab-types').VocabEntry) => hasPronunciationClip({ text: entry.term, language: 'th', purpose: 'tone' }),
+      } : {}),
+    };
+    const loadSession = async () => {
+      if (!hasVocabFilter || isGrammarSetDrill(drill)) {
+        return buildDrillSession({ ...baseOptions, stage });
+      }
+      const minNeeded = 4;
+      const vocabIds = new Set<string>(JSON.parse(vocabKey) as string[]);
+      if (vocabIds.size > 0) {
+        const scoped = await buildDrillSession({ ...baseOptions, stage, onlyVocabIds: vocabIds });
+        if (scoped.questions.length >= minNeeded) return scoped;
+      }
+      if (stage) {
+        const staged = await buildDrillSession({ ...baseOptions, stage });
+        if (staged.questions.length >= minNeeded) return staged;
+      }
+      return buildDrillSession(baseOptions);
+    };
+    loadSession().then((built) => {
       if (!cancelled) setLoaded({ key: roundKey, session: built, error: null });
     }).catch((e) => {
       // Wie im Fortschritts-Reiter: Ohne den Catch bliebe der Spinner für
@@ -98,7 +128,7 @@ export function DrillRunner({
     return () => {
       cancelled = true;
     };
-  }, [drill, language, direction, anchor, uiLanguage, stage, round, roundKey]);
+  }, [drill, language, direction, anchor, uiLanguage, stage, hasVocabFilter, vocabKey, round, roundKey]);
 
   // Jede HOERuebung braucht eine Stimme - seit Phase 18 sind das drei statt
   // einer. Gewarnt wird ausschliesslich bei einem eindeutigen "nein"; siehe

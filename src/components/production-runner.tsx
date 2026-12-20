@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
+import { LanguagePalette } from './character-palette';
 import { ENTER_PRUEFT } from './sentence-input';
 import { ThemedButton } from './themed-button';
-import { ThemedText } from './themed-text';
+import { ThemedText, displayLineHeight } from './themed-text';
 import { ThemedView } from './themed-view';
-import { Spacing } from '@/constants/theme';
+import { Spacing, type ThemeColor } from '@/constants/theme';
+import { dictationConfigFor } from '@/data/dictation-config';
 import { useTheme } from '@/hooks/use-theme';
 import {
   hasPronunciationClip,
@@ -13,10 +15,11 @@ import {
   playPronunciationWithStatus,
   stopPronunciation,
 } from '@/lib/audio';
+import { scoreDictation, type DictationDiffToken } from '@/lib/dictation/scoring';
 import { type Rating } from '@/lib/fsrs/types';
 import { TranslationKey, useLocale } from '@/lib/i18n';
 import { targetLanguageOf, type PairDirection } from '@/lib/languages/types';
-import { erkennungsLocale } from '@/lib/languages/definitions';
+import { erkennungsLocale, learningLanguage } from '@/lib/languages/definitions';
 import { loadOrCreateCardState, rateCard } from '@/lib/repository';
 import type { LearningStage } from '@/lib/learning-stages';
 import { recordDrill } from '@/lib/review-log';
@@ -52,11 +55,17 @@ import { ERKENNUNGS_FEHLER_KEYS, spracherkennung, type ErkennungsFehler } from '
  */
 
 // Selbstbewertung (Gut/Schwer/Nochmal) nach der Musterlösung; „Leicht“ wird hier bewusst nicht angeboten.
-const SELBST_RATINGS: { rating: Rating; key: TranslationKey }[] = [
+const SELBST_RATINGS: { rating: 1 | 2 | 3; key: TranslationKey }[] = [
   { rating: 3, key: 'rating.good' },
   { rating: 2, key: 'rating.hard' },
   { rating: 1, key: 'rating.again' },
 ];
+
+const SELF_RATING_COLORS: Record<1 | 2 | 3, { bg: ThemeColor; text: ThemeColor }> = {
+  3: { bg: 'rateGoodBg', text: 'rateGoodText' },
+  2: { bg: 'rateHardBg', text: 'rateHardText' },
+  1: { bg: 'rateAgainBg', text: 'rateAgainText' },
+};
 
 /**
  * Übung „Sag es auf …“ für eine Richtung: zeigt die Bedeutung, die lernende Person liefert das Lernwort bzw. den
@@ -115,6 +124,7 @@ function ProductionRound({
   const [hoert, setHoert] = useState(false);
   const [erkennungsFehler, setErkennungsFehler] = useState<ErkennungsFehler | null>(null);
   const [falschBewertung, setFalschBewertung] = useState<Rating | null>(null);
+  const [paletteOpen, setPaletteOpen] = useState(false);
 
   const loadGen = useRef(0);
   const recGen = useRef(0);
@@ -186,6 +196,7 @@ function ProductionRound({
       hoertRef.current = false;
       setHoert(false);
       closedTaskKeyRef.current = taskKey;
+      setEingabe(text);
       const nextErgebnis = vergleicheProduktion(text, aufgabe.ziel, sprache);
       setErgebnis(nextErgebnis);
       const rating = bewertungFuerErgebnis(nextErgebnis.bewertung);
@@ -277,6 +288,7 @@ function ProductionRound({
     setErgebnis(null);
     setSelbstOffen(false);
     setFalschBewertung(null);
+    setPaletteOpen(false);
     setIndex((value) => value + 1);
   }, [index]);
 
@@ -370,6 +382,21 @@ function ProductionRound({
               accessibilityLabel={t('production.inputA11y')}
               style={[styles.input, { color: colors.text, borderColor: colors.borderSubtle }]}
             />
+            {learningLanguage(sprache).palette !== null ? (
+              <>
+                <ThemedButton
+                  label={`${t('writing.paletteToggle')} · ${paletteOpen ? '−' : '+'}`}
+                  accessibilityState={{ expanded: paletteOpen }}
+                  onPress={() => setPaletteOpen((value) => !value)}
+                />
+                {paletteOpen ? (
+                  <LanguagePalette
+                    language={sprache}
+                    onInsert={(character) => setEingabe((current) => current + character)}
+                  />
+                ) : null}
+              </>
+            ) : null}
             <View style={styles.actions}>
               {/* Leer prüfen tat nichts — der Knopf ist erst mit Eingabe aktiv (Testlauf 08.10.2026). */}
               <ThemedButton label={t('dictation.check')} disabled={!eingabe.trim()} onPress={() => pruefen(eingabe)} />
@@ -408,7 +435,9 @@ function ProductionRound({
             </View>
             {erkennungsFehler ? (
               <ThemedText type="small" themeColor="error" accessibilityLiveRegion="polite">
-                {t(ERKENNUNGS_FEHLER_KEYS[erkennungsFehler])}
+                {Platform.OS === 'ios' && erkennungsFehler === 'sprache-fehlt'
+                  ? t('recognition.iosOfflineExplain', { language: languageName(sprache) })
+                  : t(ERKENNUNGS_FEHLER_KEYS[erkennungsFehler])}
               </ThemedText>
             ) : null}
             {/* Nur im Browser geht die Aufnahme an einen Anbieter; auf dem Gerät bleibt sie lokal. */}
@@ -427,7 +456,19 @@ function ProductionRound({
                   ? t('production.accentHint', { target: ergebnis.ziel })
                   : t('drill.exact')}
             </ThemedText>
-            <ThemedText type="subtitle">{ergebnis.ziel}</ThemedText>
+            {ergebnis.bewertung !== 'exact' && eingabe.trim() ? (
+              <ProductionDiff
+                given={eingabe}
+                target={ergebnis.ziel}
+                showModel={ergebnis.bewertung === 'wrong'}
+                diff={scoreDictation(eingabe, ergebnis.ziel, dictationConfigFor(sprache)).diff}
+                successColor={colors.success}
+                errorColor={colors.error}
+                themeText={colors.text}
+              />
+            ) : (
+              <ThemedText type="subtitle">{ergebnis.ziel}</ThemedText>
+            )}
             {aufgabe.roman && aufgabe.roman !== ergebnis.ziel ? (
               <ThemedText type="small" themeColor="textSecondary">
                 {aufgabe.roman}
@@ -455,10 +496,12 @@ function ProductionRound({
                     }}
                     accessibilityRole="button"
                     accessibilityLabel={t('rating.a11y', { label: t(key) })}
-                    style={({ pressed }) => [styles.tapTarget, pressed && styles.pressed]}>
-                    <ThemedText type="small" themeColor="textSecondary">
-                      {t(key)}
-                    </ThemedText>
+                    style={({ pressed }) => [pressed && styles.pressed]}>
+                    <View style={[styles.ratingPill, { backgroundColor: colors[SELF_RATING_COLORS[rating].bg] }]}>
+                      <ThemedText type="smallBold" style={{ color: colors[SELF_RATING_COLORS[rating].text] }}>
+                        {t(key)}
+                      </ThemedText>
+                    </View>
                   </Pressable>
                 ))
               ) : null}
@@ -505,10 +548,12 @@ function ProductionRound({
                   }}
                   accessibilityRole="button"
                   accessibilityLabel={t('rating.a11y', { label: t(key) })}
-                  style={({ pressed }) => [styles.tapTarget, pressed && styles.pressed]}>
-                  <ThemedText type="small" themeColor="textSecondary">
-                    {t(key)}
-                  </ThemedText>
+                  style={({ pressed }) => [pressed && styles.pressed]}>
+                  <View style={[styles.ratingPill, { backgroundColor: colors[SELF_RATING_COLORS[rating].bg] }]}>
+                    <ThemedText type="smallBold" style={{ color: colors[SELF_RATING_COLORS[rating].text] }}>
+                      {t(key)}
+                    </ThemedText>
+                  </View>
                 </Pressable>
               ))}
             </View>
@@ -522,7 +567,66 @@ function ProductionRound({
   );
 }
 
+/** Zeigt die eigene Antwort plus Wort-/Zeichen-Diff (analog Diktat). */
+function ProductionDiff({
+  given,
+  target,
+  showModel,
+  diff,
+  successColor,
+  errorColor,
+  themeText,
+}: {
+  given: string;
+  target: string;
+  showModel: boolean;
+  diff: DictationDiffToken[];
+  successColor: string;
+  errorColor: string;
+  themeText: string;
+}) {
+  const { t } = useLocale();
+  const farbige = diff.filter((token) => token.status !== 'extra');
+  const zuviel = diff.filter((token) => token.status === 'extra').map((token) => token.text.trim()).filter(Boolean);
+  const diffText = farbige.map((token) => token.text).join('').trim();
+  return (
+    <View style={styles.diffBlock}>
+      <ThemedText type="small" themeColor="textSecondary">
+        {t('roleplay.answer')}: {given}
+      </ThemedText>
+      <Text maxFontSizeMultiplier={2} style={{ color: themeText, fontSize: 24, lineHeight: displayLineHeight(24, 2) }}>
+        {farbige.map((token, position) => (
+          <Text key={position} style={{ color: token.status === 'match' ? successColor : errorColor }}>
+            {token.text}
+          </Text>
+        ))}
+      </Text>
+      {zuviel.length > 0 ? (
+        <ThemedText type="small" themeColor="textSecondary">
+          {t('dictation.tooMuch', { tokens: zuviel.join(' ') })}
+        </ThemedText>
+      ) : null}
+      {showModel && target.trim() && target.trim() !== diffText ? (
+        <ThemedText type="small" themeColor="textSecondary">
+          {t('answer.modelTitle')}: {target}
+        </ThemedText>
+      ) : null}
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
+  diffBlock: {
+    gap: Spacing.one,
+  },
+  ratingPill: {
+    minHeight: 44,
+    paddingVertical: Spacing.two,
+    paddingHorizontal: Spacing.three,
+    borderRadius: Spacing.two,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
   tapTarget: {
     minHeight: 44,
     justifyContent: 'center',

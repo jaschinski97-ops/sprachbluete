@@ -29,7 +29,7 @@ import { featureIsImplemented } from '@/lib/languages/feature';
 import { defaultGoalDirection, zieleFuerBruecke, goalLanguage } from '@/lib/languages/goals';
 import { learningLanguage } from '@/lib/languages/definitions';
 import { targetLanguageOf, type PairDirection } from '@/lib/languages/types';
-import { setReviewSpot } from '@/lib/profile';
+import { setReviewSpot, type LearnerProfile } from '@/lib/profile';
 import { loadStreak } from '@/lib/stats';
 import { migrateStore } from '@/lib/storage/migration';
 import { todayMinutes } from '@/lib/today-plan';
@@ -75,7 +75,8 @@ export default function DashboardScreen() {
   // Lokale Wahl schlägt das Profil: Sie steht sofort fest, während das
   // Lesezeichen noch geschrieben wird — sonst spränge die Markierung des
   // Deutsch-Ziels (gleiche Profil-Sprache wie Thai) kurz zurück.
-  const [wahlRichtung, setWahlRichtung] = useState<PairDirection | null>(null);
+  const [wahl, setWahl] = useState<{ basis: LearnerProfile | null; direction: PairDirection } | null>(null);
+  const wahlRichtung = wahl && wahl.basis === profile ? wahl.direction : null;
   // Dieselbe Regel wie im Ladetor beim Start (`defaultGoalDirection`): So ist
   // die Sprache des vorgewählten Ziels immer schon geladen.
   const selectedDirection = defaultGoalDirection(uiLanguage, profile ?? { language, review: null }, wahlRichtung);
@@ -92,14 +93,17 @@ export default function DashboardScreen() {
   const heute = useNextStep(profile ? aktivesZiel.direction : null);
   const naechster = heute?.next ?? null;
   const nachtest = heute?.recheck ?? null;
-  // Reihenfolge: Wiederholungen, dann ein fälliger Nachtest, dann Neues.
+  // Reihenfolge: Wiederholungen, dann ein fälliger Nachtest, dann Neues;
+  // sind alle Kapitel abgeschlossen, führt der Knopf zur Heutigen Runde.
   const zielAdresse: string = (totalDue ?? 0) > 0
     ? `/review?direction=${aktivesZiel.direction}&mode=heute`
     : nachtest
       ? `/review?direction=${aktivesZiel.direction}&mode=kapitelCheck&kapitel=${encodeURIComponent(nachtest.id)}`
       : naechster
-      ? `/review?direction=${aktivesZiel.direction}&mode=${naechster.step?.[0] ?? 'path'}&kapitel=${encodeURIComponent(naechster.chapterId)}`
-      : `/review?direction=${aktivesZiel.direction}`;
+        ? `/review?direction=${aktivesZiel.direction}&mode=${naechster.step?.[0] ?? 'path'}&kapitel=${encodeURIComponent(naechster.chapterId)}`
+        : heute !== undefined && heute !== null
+          ? `/review?direction=${aktivesZiel.direction}&mode=heute`
+          : `/review?direction=${aktivesZiel.direction}`;
   // Katalog je Lernsprache: Die Sprache des aktiven Ziels bleibt geladen
   // (Merkhilfe, Lern-Reiter). Das Ladetor hat sie beim Start schon geholt.
   // Erst mit gelesenem Profil: Vorher steht hier die Vorgabe Thai, und eine
@@ -140,7 +144,9 @@ export default function DashboardScreen() {
       }
       if (nummer !== letzteWahl.current) return false;
       setLadeRichtung(null);
-      setWahlRichtung(direction);
+      setWahl({ basis: profile, direction });
+      // Ausdrücklich schließen: `chooseLanguage` setzt `profile.review` kurz auf `null`.
+      setSprachenOffen(false);
       try {
         await chooseLanguage(sprache);
         if (nummer === letzteWahl.current) {
@@ -151,7 +157,7 @@ export default function DashboardScreen() {
       }
       return nummer === letzteWahl.current;
     },
-    [chooseLanguage]
+    [chooseLanguage, profile]
   );
 
   /**

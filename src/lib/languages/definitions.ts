@@ -44,10 +44,11 @@ export type LearningLanguageDefinition = {
   palette: 'thai' | 'german' | 'spanish' | 'french' | 'portuguese' | 'italian' | null;
   /**
    * Welche kleine Abweichung beim Schreiben als „fast richtig“ zählt:
-   * fehlende Tonzeichen (Thai), Akzente (Spanisch), Umlaute/ß (Deutsch),
-   * Groß-/Kleinschreibung (Englisch).
+   * fehlende Tonzeichen (Thai, Chinesisch), Akzente (Spanisch, Französisch,
+   * Portugiesisch, Italienisch), Umlaute/ß (Deutsch), Groß-/Kleinschreibung
+   * (Englisch), oder keine Sonderkategorie (Japanisch — keine Groß-/Kleinschreibung).
    */
-  nearMiss: 'tone-mark' | 'accent' | 'umlaut' | 'case';
+  nearMiss: 'tone-mark' | 'accent' | 'umlaut' | 'case' | 'different';
   /**
    * Diktat-Regeln: Groß-/Kleinschreibung falten, ß = ss gelten lassen,
    * Diakritika streng zählen. (Die übrigen Regeln sind für alle gleich,
@@ -405,7 +406,8 @@ export const LEARNING_LANGUAGES: Record<LanguageCode, LearningLanguageDefinition
     script: 'japanese',
     // Kana und Kanji tippt man über die japanische Tastatur des Geräts.
     palette: null,
-    nearMiss: 'case',
+    // Japanisch kennt weder Groß-/Kleinschreibung noch Tonzeichen oder lateinische Akzente.
+    nearMiss: 'different',
     legend: null,
     dictation: { foldCase: false, eszettEquivalence: false, strictDiacritics: true },
     prompts: { writing: 'writing.promptJa', dictation: 'dictation.promptJa' },

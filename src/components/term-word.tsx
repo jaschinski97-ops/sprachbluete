@@ -4,10 +4,12 @@ import { ThaiWord } from './thai-word';
 import { ThemedText, displayLineHeight } from './themed-text';
 
 import { Spacing } from '@/constants/theme';
-import { nounOf, readingOf, syllablesOf, termWithArticle } from '@/data/vocab-helpers';
+import { nounOf, readingOf, syllablesOf, termWithArticle, uniformTone } from '@/data/vocab-helpers';
 import { VocabEntry } from '@/data/vocab-types';
+import { useToneColor } from '@/hooks/use-theme';
 import { useLocale } from '@/lib/i18n';
-import { learningLanguage } from '@/lib/languages/definitions';
+import { learningLanguage, zeigtUmschrift } from '@/lib/languages/definitions';
+import { useReadingAid } from '@/lib/reading-aid';
 
 /**
  * Das fremdsprachige Wort mit seiner Auszeichnung (Phase 16).
@@ -37,8 +39,28 @@ export function TermWord({
   size?: 'large' | 'medium';
 }) {
   const { t } = useLocale();
-  // Sprachen mit Tonfarben (Thai) bekommen die Silben-Tonfarben-Darstellung.
-  if (learningLanguage(entry.language).legend === 'tones') return <ThaiWord entry={entry} size={size} />;
+  const toneColor = useToneColor();
+  const readingAidVisible = useReadingAid();
+  // Sprachen mit Tonfarben (Thai) bekommen die Silben-Tonfarben-Darstellung —
+  // bei ausgeblendeter Lesehilfe bleibt nur die Thai-Schrift (Tonfarbe bei einheitlichem Ton).
+  if (learningLanguage(entry.language).legend === 'tones') {
+    if (readingAidVisible) return <ThaiWord entry={entry} size={size} />;
+    const single = uniformTone(entry);
+    const thaiCap = size === 'large' ? 1.4 : 2;
+    return (
+      <View style={styles.wrapper}>
+        <ThemedText
+          type={size === 'large' ? 'thaiLarge' : 'thaiMedium'}
+          maxFontSizeMultiplier={thaiCap}
+          style={[
+            { lineHeight: displayLineHeight(size === 'large' ? 56 : 32, thaiCap) },
+            single ? { color: toneColor(single) } : null,
+          ]}>
+          {entry.term}
+        </ThemedText>
+      </View>
+    );
+  }
 
   const syllables = syllablesOf(entry);
   // Einsilbler: Sowohl die Silbenzeile (sie würde das Wort wiederholen)
@@ -54,6 +76,10 @@ export function TermWord({
   // Artikel und Plural gehören zum Wort: Die Schreibübung wertet „Haus“ ohne
   // Artikel als Fehler, also muss die Karte ihn zeigen (Testlauf 04.10.2026).
   const noun = nounOf(entry);
+  const reading = entry.ipa ?? readingOf(entry);
+  const showReading = entry.language !== 'es' && reading !== undefined && reading !== entry.term
+    && (!zeigtUmschrift(entry.language) || readingAidVisible);
+  const showJapaneseSplit = entry.language === 'ja' && !entry.ipa && Boolean(entry.kana && entry.kana !== entry.term);
 
   return (
     <View style={styles.wrapper}>
@@ -88,13 +114,26 @@ export function TermWord({
             </View>
           ))}
         </View>
-      ) : entry.language !== 'es' && (entry.ipa ?? readingOf(entry)) !== entry.term ? (
+      ) : showReading ? (
         // Spanisch: Schreibung = Aussprache, gelernt wird die Betonung. Die
         // Pseudo-Umschriften einsilbiger Wörter („pyel“, „PLAN“) blieben weg.
-        // Japanisch: Kana-Lesung plus Romaji (`readingOf`).
-        <ThemedText type="small" themeColor="textSecondary">
-          {entry.ipa ?? readingOf(entry)}
-        </ThemedText>
+        // Japanisch: Kana-Lesung und Romaji vertikal in zwei Zeilen statt mit Punkt.
+        showJapaneseSplit ? (
+          <View style={styles.readingStack}>
+            <ThemedText type="small" themeColor="textSecondary">
+              {entry.kana}
+            </ThemedText>
+            {entry.romanization ? (
+              <ThemedText type="small" themeColor="textSecondary">
+                {entry.romanization}
+              </ThemedText>
+            ) : null}
+          </View>
+        ) : (
+          <ThemedText type="small" themeColor="textSecondary">
+            {reading}
+          </ThemedText>
+        )
       ) : null}
       {entry.language === 'de' || entry.language === 'en' || entry.language === 'fr' || entry.language === 'pt' || entry.language === 'it' ? <ThemedText type="small" themeColor="textSecondary">
         {t('learning.pronunciation')}
@@ -113,6 +152,10 @@ const styles = StyleSheet.create({
   wrapper: {
     alignItems: 'center',
     gap: Spacing.two,
+  },
+  readingStack: {
+    alignItems: 'center',
+    gap: 2,
   },
   termLarge: {
     fontSize: 44,

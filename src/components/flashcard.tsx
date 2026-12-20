@@ -24,6 +24,7 @@ import { anchorOf } from '@/lib/languages/types';
 import { useLocale, type TranslationKey, type UiLanguage } from '@/lib/i18n';
 import { useTheme } from '@/hooks/use-theme';
 import { zeigtUmschrift } from '@/lib/languages/definitions';
+import { saveReadingAid, useReadingAid } from '@/lib/reading-aid';
 
 /**
  * Karteikarte.
@@ -83,6 +84,9 @@ export function Flashcard({ entry, direction, revealed, bridgeEntry = null, situ
   const anchor = anchorOf(direction);
   const anhoeren = t('flashcard.listenA11y', { language: languageName(entry.language) });
   const lesung = readingOf(entry);
+  const hasReadingAid = zeigtUmschrift(entry.language);
+  const readingAidVisible = useReadingAid();
+  const showReadingAid = hasReadingAid && readingAidVisible;
 
   if (bridgeEntry) {
     // KREUZRICHTUNG: Vorderseite das Brückenwort — STUMM (Nutzerentscheidung
@@ -111,9 +115,10 @@ export function Flashcard({ entry, direction, revealed, bridgeEntry = null, situ
               language={entry.language}
               assetId={entry.audioAssetId}
             />
+            {hasReadingAid ? <ReadingAidToggle visible={readingAidVisible} /> : null}
           </>
         ) : null}
-        {revealed ? <ExampleBlock entry={entry} anchor={anchor} situation={situation} /> : null}
+        {revealed ? <ExampleBlock entry={entry} anchor={anchor} situation={situation} showReadingAid={showReadingAid} /> : null}
         {revealed ? <VerificationBadge entry={entry} /> : null}
       </ThemedView>
     );
@@ -135,8 +140,8 @@ export function Flashcard({ entry, direction, revealed, bridgeEntry = null, situ
                 style={{ lineHeight: displayLineHeight(56, 1.4) }}>
                 {entry.term}
               </ThemedText>
-              {zeigtUmschrift(entry.language) && lesung && lesung !== entry.term ? (
-                <ThemedText type="small" themeColor="textSecondary">{lesung}</ThemedText>
+              {showReadingAid && lesung && lesung !== entry.term ? (
+                <ReadingText entry={entry} reading={lesung} />
               ) : null}
             </View>
           )}
@@ -156,6 +161,7 @@ export function Flashcard({ entry, direction, revealed, bridgeEntry = null, situ
               />
             </>
           ) : null}
+          {hasReadingAid ? <ReadingAidToggle visible={readingAidVisible} /> : null}
         </>
       ) : (
         <>
@@ -173,12 +179,13 @@ export function Flashcard({ entry, direction, revealed, bridgeEntry = null, situ
                 language={entry.language}
                 assetId={entry.audioAssetId}
               />
+              {hasReadingAid ? <ReadingAidToggle visible={readingAidVisible} /> : null}
             </>
           ) : null}
         </>
       )}
 
-      {revealed ? <ExampleBlock entry={entry} anchor={anchor} situation={situation} /> : null}
+      {revealed ? <ExampleBlock entry={entry} anchor={anchor} situation={situation} showReadingAid={showReadingAid} /> : null}
       {revealed ? <VerificationBadge entry={entry} /> : null}
     </ThemedView>
   );
@@ -245,7 +252,58 @@ function GermanBlock({ entry, headline = false }: { entry: VocabEntry; headline?
  * Fuer Englisch und Spanisch gibt es keine erfundenen Saetze; die Karte zeigt
  * dort stattdessen nichts, statt eine leere Zeile mit Lautsprechersymbol.
  */
-function ExampleBlock({ entry, anchor, situation }: { entry: VocabEntry; anchor: UiLanguage; situation?: ConversationSituation }) {
+/** Japanisch: Kana und Romaji getrennt in zwei Zeilen statt horizontal mit Punkt. */
+function ReadingText({ entry, reading }: { entry: VocabEntry; reading: string }) {
+  if (entry.language === 'ja' && entry.kana && entry.kana !== entry.term) {
+    return (
+      <View style={styles.readingStack}>
+        <ThemedText type="small" themeColor="textSecondary" style={styles.center}>
+          {entry.kana}
+        </ThemedText>
+        {entry.romanization ? (
+          <ThemedText type="small" themeColor="textSecondary" style={styles.center}>
+            {entry.romanization}
+          </ThemedText>
+        ) : null}
+      </View>
+    );
+  }
+  return (
+    <ThemedText type="small" themeColor="textSecondary" style={styles.center}>
+      {reading}
+    </ThemedText>
+  );
+}
+
+/** Umschalter für Umschrift / Pinyin / Romaji (nur bei eigenen Schriften). */
+function ReadingAidToggle({ visible }: { visible: boolean }) {
+  const { t } = useLocale();
+  const colors = useTheme();
+  const label = t(visible ? 'readingAid.hide' : 'readingAid.show');
+  return (
+    <Pressable
+      onPress={() => void saveReadingAid(!visible).catch(() => {})}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      style={({ pressed }) => [styles.readingToggle, pressed && styles.pressed]}>
+      <ThemedText type="small" style={{ color: colors.accent }}>
+        {label}
+      </ThemedText>
+    </Pressable>
+  );
+}
+
+function ExampleBlock({
+  entry,
+  anchor,
+  situation,
+  showReadingAid,
+}: {
+  entry: VocabEntry;
+  anchor: UiLanguage;
+  situation?: ConversationSituation;
+  showReadingAid: boolean;
+}) {
   const { t } = useLocale();
   const example = learningExample(entry, anchor, situation);
   if (!example) return null;
@@ -253,7 +311,7 @@ function ExampleBlock({ entry, anchor, situation }: { entry: VocabEntry; anchor:
     <View style={styles.exampleRow}>
       <View style={styles.exampleText}>
         <ThemedText type="small">{example.text}</ThemedText>
-        {zeigtUmschrift(entry.language) && example.roman ? <ThemedText type="small">{example.roman}</ThemedText> : null}
+        {showReadingAid && example.roman ? <ThemedText type="small">{example.roman}</ThemedText> : null}
         {example.meaning !== example.text ? <ThemedText type="small" themeColor="textSecondary">{example.meaning}</ThemedText> : null}
       </View>
       <SpeakButton label="▶" spokenLabel={t('flashcard.listenExampleA11y')} text={example.text} language={entry.language} compact />
@@ -368,6 +426,17 @@ const styles = StyleSheet.create({
   },
   frontThai: {
     paddingVertical: Spacing.three,
+    alignItems: 'center',
+    gap: Spacing.one,
+  },
+  readingStack: {
+    alignItems: 'center',
+    gap: 2,
+  },
+  readingToggle: {
+    minHeight: 44,
+    justifyContent: 'center',
+    paddingHorizontal: Spacing.two,
   },
   /** Vorderseite der Kreuzkarte: das Brückenwort in Displaygröße (stumm). */
   frontBridge: {

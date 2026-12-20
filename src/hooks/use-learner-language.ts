@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 
 import { DEFAULT_LANGUAGE } from '@/lib/languages/registry';
 import { LanguageCode } from '@/lib/languages/types';
-import { LearnerProfile, loadProfile, setLanguage } from '@/lib/profile';
+import { LearnerProfile, loadProfile, setLanguage, subscribeProfile } from '@/lib/profile';
 
 /**
  * Die gerade gelernte Sprache — gelesen aus dem Profil, umschaltbar von jedem
@@ -32,8 +32,15 @@ export function useLearnerLanguage(): {
       .catch(() => {
         // Profil-Ladefehler darf keinen Unhandled Rejection erzeugen; Vorgabe bleibt aktiv.
       });
+    const unsubscribe =
+      typeof subscribeProfile === 'function'
+        ? subscribeProfile((next) => {
+            if (!cancelled) setProfile(next);
+          })
+        : null;
     return () => {
       cancelled = true;
+      unsubscribe?.();
     };
   }, []);
 

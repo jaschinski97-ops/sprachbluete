@@ -6,13 +6,13 @@ import { ThemedText } from './themed-text';
 import { ThemedView } from './themed-view';
 
 import { Spacing } from '@/constants/theme';
-import { useTheme, useToneColor } from '@/hooks/use-theme';
+import { useTheme } from '@/hooks/use-theme';
 import { useLocale, type TranslationKey } from '@/lib/i18n';
 import { eigeneSchrift, writingPromptKey } from '@/lib/languages/definitions';
 import type { VocabEntry } from '@/data/vocab-types';
 
 import { type Rating } from '@/lib/fsrs/types';
-import type { PairDirection } from '@/lib/languages/types';
+import type { LanguageCode, PairDirection } from '@/lib/languages/types';
 import type { LearningStage } from '@/lib/learning-stages';
 import {
   buildWritingSession,
@@ -44,6 +44,14 @@ const RATING_KEYS: Record<Rating, TranslationKey> = {
   2: 'rating.hard',
   3: 'rating.good',
   4: 'rating.easy',
+};
+
+/** Zeichen, bei denen der Aufgabentext auf Akzente hinweisen soll. */
+const ACCENT_CHARS: Partial<Record<LanguageCode, RegExp>> = {
+  es: /[áéíóúüñ¿¡]/i,
+  fr: /[àâäæçéèêëîïôöœùûüÿ]/i,
+  pt: /[áâãàçéêíóôõú]/i,
+  it: /[àèéìíîòóùú]/i,
 };
 
 /**
@@ -97,7 +105,6 @@ function WritingRound({
   onExit: () => void;
 }) {
   const theme = useTheme();
-  const toneColor = useToneColor();
   const { t, languageName } = useLocale();
 
   const [session, setSession] = useState<WritingSession | null>(null);
@@ -281,7 +288,12 @@ function WritingRound({
         <ThemedText type="smallBold">
           {/* „Mit Akzentzeichen“ nur, wenn die Lösung wirklich eines hat
               (vorher auch bei „o“ — Testrunde 25.10.). */}
-          {t(prompt.language === 'es' && !/[áéíóúüñ¿¡]/i.test(prompt.solution) ? 'writing.promptGeneric' : writingPromptKey(prompt.language), { language: languageName(prompt.language) })}
+          {t(
+            ACCENT_CHARS[prompt.language] && !ACCENT_CHARS[prompt.language]!.test(prompt.solution)
+              ? 'writing.promptGeneric'
+              : writingPromptKey(prompt.language),
+            { language: languageName(prompt.language) }
+          )}
         </ThemedText>
 
         <View style={styles.promptBlock}>
@@ -354,7 +366,7 @@ function WritingRound({
           </View>
         ) : null}
 
-        {result ? <Feedback result={result} toneColor={toneColor} /> : null}
+        {result ? <Feedback result={result} /> : null}
       </ThemedView>
 
       {answered ? (
@@ -378,15 +390,13 @@ function WritingRound({
  */
 function Feedback({
   result,
-  toneColor,
 }: {
   result: WritingResult;
-  toneColor: (tone: 'mid' | 'falling' | 'low') => string;
 }) {
   const { t } = useLocale();
+  const theme = useTheme();
   const { verdict, rating, prompt } = result;
-  // Rahmenfarbe aus der Tonfarbpalette: richtig = „mid“, falsch = „falling“.
-  const border = verdict.correct ? toneColor('mid') : toneColor('falling');
+  const border = verdict.correct ? theme.success : theme.error;
 
   return (
     <ThemedView

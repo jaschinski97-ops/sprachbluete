@@ -1,3 +1,4 @@
+import { Platform } from 'react-native';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 
 import { RoleplayRunner } from './roleplay-runner';
@@ -105,4 +106,54 @@ it('guards double onWeiter, cancels pending play after unmount, and disables spe
 
   await act(async () => renderer.unmount());
   await act(async () => { resolveRecognize('Hi'); });
+});
+
+it('shows LanguagePalette toggle for languages with special characters and iOS offline explanation on missing language', async () => {
+  mockCurrentSituations = [{ ...baseSituation, id: 'rp-fr', direction: 'de_to_fr' }];
+  const originalOs = Platform.OS;
+  Platform.OS = 'ios';
+  mockErkennen.mockImplementationOnce(async ({ onFehler }: { onFehler?: (f: string) => void }) => {
+    onFehler?.('sprache-fehlt');
+    return null;
+  });
+  let renderer!: ReactTestRenderer;
+  try {
+    await act(async () => { renderer = create(<RoleplayRunner direction="de_to_fr" situationId="rp-fr" onExit={() => {}} />); });
+    const nextBtn = renderer.root.findAllByType(ThemedButton).find((n) => n.props.label === translate('en', 'common.next'))!;
+    await act(async () => { nextBtn.props.onPress(); });
+    const paletteBtn = renderer.root.findAllByType(ThemedButton).find((n) =>
+      n.props.label.startsWith(translate('en', 'writing.paletteToggle'))
+    );
+    expect(paletteBtn).toBeTruthy();
+    const speakBtn = renderer.root.findAllByType(ThemedButton).find((n) =>
+      n.props.label === translate('en', 'production.speakA11y')
+    )!;
+    await act(async () => { speakBtn.props.onPress(); });
+    expect(JSON.stringify(renderer.toJSON())).toContain(
+      translate('en', 'recognition.iosOfflineExplain', { language: 'French' })
+    );
+    await act(async () => renderer.unmount());
+  } finally {
+    Platform.OS = originalOs;
+  }
+});
+
+it('hides duplicate back button on scene picker and active scene when showBack is false', async () => {
+  let renderer!: ReactTestRenderer;
+  await act(async () => {
+    renderer = create(<RoleplayRunner direction="de_to_en" showBack={false} onExit={() => {}} />);
+  });
+  expect(
+    renderer.root.findAllByType(ThemedButton).filter((n) => n.props.label === translate('en', 'common.back'))
+  ).toHaveLength(0);
+
+  const sceneBtn = renderer.root.findAll((n) =>
+    n.props.accessibilityRole === 'button' &&
+    String(n.props.accessibilityLabel ?? '').includes('Scene 1')
+  )[0];
+  await act(async () => { sceneBtn!.props.onPress(); });
+  expect(
+    renderer.root.findAllByType(ThemedButton).filter((n) => n.props.label === translate('en', 'common.back'))
+  ).toHaveLength(0);
+  await act(async () => renderer.unmount());
 });

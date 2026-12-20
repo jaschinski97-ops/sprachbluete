@@ -345,13 +345,13 @@ function geraeteNaht(modul: Modul): ErkennungsNaht {
     language: string,
     onFehler?: (grund: ErkennungsFehler) => void
   ): Promise<boolean> => {
+    if ((await bereitschaft(language)) !== 'bereit') {
+      onFehler?.('sprache-fehlt');
+      return false;
+    }
     const erlaubnis = await erkenner.requestPermissionsAsync().catch(() => null);
     if (!erlaubnis?.granted) {
       onFehler?.('nicht-erlaubt');
-      return false;
-    }
-    if ((await bereitschaft(language)) !== 'bereit') {
-      onFehler?.('sprache-fehlt');
       return false;
     }
     return true;

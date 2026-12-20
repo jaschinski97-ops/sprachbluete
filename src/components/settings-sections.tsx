@@ -31,6 +31,7 @@ import { dayKey } from '@/lib/review-log';
 import { isStorageDegraded } from '@/lib/storage';
 import { useTheme } from '@/hooks/use-theme';
 import { saveErscheinung, useErscheinung, type Erscheinung } from '@/lib/appearance';
+import { saveReadingAid, useReadingAid } from '@/lib/reading-aid';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { ThemedButton } from '@/components/themed-button';
 
@@ -165,7 +166,7 @@ export function AppLanguageSection() {
               style={({ pressed }) => pressed && styles.pressed}>
               <ThemedView
                 type={active ? 'backgroundSelected' : 'backgroundElement'}
-                style={[styles.languageChip, active && { borderColor: theme.accent }]}>
+                style={[styles.languageChip, { borderColor: active ? theme.accent : theme.cardBorder }]}>
                 <ThemedText type="small">{option.label}</ThemedText>
                 {active ? <Ionicons name="checkmark" size={20} color={theme.accent} accessible={false} /> : null}
               </ThemedView>
@@ -213,7 +214,7 @@ export function AppearanceSection() {
               style={({ pressed }) => [styles.erscheinungZelle, pressed && styles.pressed]}>
               <ThemedView
                 type={active ? 'backgroundSelected' : 'backgroundElement'}
-                style={[styles.erscheinungKnopf, active && { borderColor: theme.accent }]}>
+                style={[styles.erscheinungKnopf, { borderColor: active ? theme.accent : theme.cardBorder }]}>
                 <Ionicons name={option.icon} size={24} color={active ? theme.accent : theme.textSecondary} accessible={false} />
                 <ThemedText type={active ? 'smallBold' : 'small'}>{t(option.label)}</ThemedText>
               </ThemedView>
@@ -221,7 +222,56 @@ export function AppearanceSection() {
           );
         })}
       </View>
+      <View style={[styles.trennerLinie, { borderTopColor: theme.borderSubtle }]} />
+      <ReadingAidToggle />
     </ThemedView>
+  );
+}
+
+/**
+ * Umschalter für die Lesehilfe (Umschrift / Pinyin / Romaji). Liegt in
+ * `AppearanceSection`, damit er ohne Änderung an `settings/index.tsx` sofort
+ * unter den Darstellungseinstellungen erreichbar ist.
+ */
+export function ReadingAidToggle() {
+  const { t } = useLocale();
+  const theme = useTheme();
+  const visible = useReadingAid();
+
+  return (
+    <Pressable
+      onPress={() => void saveReadingAid(!visible).catch(() => {})}
+      accessibilityRole="switch"
+      accessibilityLabel={t('readingAid.title')}
+      accessibilityHint={t('readingAid.summary')}
+      aria-checked={visible}
+      accessibilityState={{ checked: visible }}
+      style={({ pressed }) => [styles.switchRow, pressed && styles.pressed]}>
+      <View style={styles.switchText}>
+        <ThemedText type="smallBold">{t('readingAid.title')}</ThemedText>
+        <ThemedText type="small" themeColor="textSecondary">
+          {t('readingAid.summary')}
+        </ThemedText>
+      </View>
+      <View
+        accessibilityElementsHidden
+        importantForAccessibility="no-hide-descendants"
+        style={[
+          styles.switchTrack,
+          visible
+            ? { backgroundColor: theme.accent, borderColor: theme.accent }
+            : { backgroundColor: theme.backgroundSelected, borderColor: theme.borderSubtle },
+        ]}>
+        <View
+          style={[
+            styles.switchThumb,
+            visible
+              ? { backgroundColor: theme.accentText, alignSelf: 'flex-end' }
+              : { backgroundColor: theme.textSecondary, alignSelf: 'flex-start' },
+          ]}
+        />
+      </View>
+    </Pressable>
   );
 }
 
@@ -444,5 +494,33 @@ const styles = StyleSheet.create({
   },
   trenner: {
     height: Spacing.two,
+  },
+  trennerLinie: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    marginTop: Spacing.one,
+  },
+  switchRow: {
+    minHeight: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.three,
+    paddingVertical: Spacing.one,
+  },
+  switchText: {
+    flex: 1,
+    gap: 2,
+  },
+  switchTrack: {
+    width: 48,
+    height: 28,
+    borderRadius: 14,
+    borderWidth: 1,
+    padding: 2,
+    justifyContent: 'center',
+  },
+  switchThumb: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
   },
 });

@@ -73,7 +73,7 @@ function begonnen(cards: FSRSCardState[], vocabIds: Set<string>): number {
   return n;
 }
 
-let segmenter: Intl.Segmenter | null | undefined;
+const segmenters = new Map<string, Intl.Segmenter | null>();
 
 /**
  * Wortgrenzen einer Zeile ohne Leerzeichen (Thai, Chinesisch, Japanisch),
@@ -81,10 +81,14 @@ let segmenter: Intl.Segmenter | null | undefined;
  * „ทอม“ tippbar wird. Ohne Segmenter bleiben nur durch Leerzeichen und
  * Satzzeichen abgegrenzte Treffer: eine fehlende Hilfe ist besser als eine falsche.
  */
-function wortgrenzen(text: string): number[] {
-  if (segmenter === undefined) {
-    segmenter = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter('th', { granularity: 'word' }) : null;
+function wortgrenzen(text: string, sprache: string): number[] {
+  if (!segmenters.has(sprache)) {
+    segmenters.set(
+      sprache,
+      typeof Intl.Segmenter === 'function' ? new Intl.Segmenter(sprache, { granularity: 'word' }) : null
+    );
   }
+  const segmenter = segmenters.get(sprache) ?? null;
   const grenzen = new Set<number>([0, text.length]);
   if (segmenter) {
     for (const teil of segmenter.segment(text)) {
@@ -127,7 +131,9 @@ export function tokenisiereFuerAntippen(
   pool: VocabEntry[],
   latin: boolean,
   /** Sprache der Bedeutung beim Antippen — sonst stand fest `german` da. */
-  bedeutungsSprache: UiLanguage = 'de'
+  bedeutungsSprache: UiLanguage = 'de',
+  /** Quellsprache für `Intl.Segmenter` bei Schriften ohne Wortabstand. */
+  sprache?: string
 ): TextToken[] {
   const tokens: TextToken[] = [];
   const bedeutung = (e: VocabEntry) => bridgeText(e, bedeutungsSprache).text;
@@ -150,7 +156,8 @@ export function tokenisiereFuerAntippen(
 
   // Längste Übereinstimmung nur zwischen echten Wortgrenzen: von jeder Grenze
   // aus die weiteste Grenze zuerst, deren Textstück ein Begriff ist.
-  const grenzen = wortgrenzen(text);
+  const textSprache = sprache ?? pool.find((entry) => entry.language)?.language ?? 'th';
+  const grenzen = wortgrenzen(text, textSprache);
   const begriffe = begriffIndex(pool);
   let i = 0;
   let rest = '';
@@ -201,9 +208,10 @@ export function poolWoerterDerSzene(
     const treffer = new Set([...woerter].flatMap((wort) => entriesWithForm(wort, pool)));
     return pool.filter((entry) => treffer.has(entry));
   }
+  const sprache = pool.find((entry) => entry.language)?.language ?? situation.direction.split('_to_')[1] ?? 'th';
   const ids = new Set(
     situation.scriptTurns.flatMap((turn) =>
-      tokenisiereFuerAntippen(spokenText(situation, turn), pool, false)
+      tokenisiereFuerAntippen(spokenText(situation, turn), pool, false, 'de', sprache)
         .flatMap((token) => token.entry ? [token.entry.id] : [])
     )
   );

@@ -2,8 +2,11 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import ReviewScreen from '@/app/review';
 import { translate } from '@/lib/i18n';
 import { loadChapterProgress } from '@/lib/chapter-flow';
+import { saveCheckResult } from '@/lib/chapter-recheck';
+import { markStepPractised } from '@/lib/learning-path';
 import { buildReviewQueue } from '@/lib/review-session';
 import { rateCard } from '@/lib/repository';
+import { ChapterCheckRunner } from '@/components/chapter-check-runner';
 import { ThemedButton } from '@/components/themed-button';
 
 let mockParams: Record<string, string | undefined> = {};
@@ -35,9 +38,14 @@ jest.mock('@/lib/chapter-flow', () => ({
 
 jest.mock('@/lib/learning-path', () => ({
   finishChapter: async () => undefined,
-  markStepPractised: async () => [],
+  markStepPractised: jest.fn(async (_direction: string, _chapterId: string, step: string) => [step]),
   pickedStage: async () => 'beginner',
   pickStage: async () => undefined,
+}));
+
+jest.mock('@/lib/chapter-recheck', () => ({
+  ...jest.requireActual('@/lib/chapter-recheck'),
+  saveCheckResult: jest.fn(async () => ({ passedAt: 1, rechecks: 0, recheckAt: 2, secured: false })),
 }));
 
 jest.mock('@/lib/review-session', () => ({
@@ -50,6 +58,9 @@ jest.mock('@/lib/repository', () => ({
   readMeta: async (_key: string, fallback: unknown) => fallback,
 }));
 
+jest.mock('@/components/chapter-check-runner', () => ({
+  ChapterCheckRunner: () => null,
+}));
 jest.mock('@/components/flashcard', () => ({ Flashcard: () => null }));
 jest.mock('@/components/writing-runner', () => ({
   WritingRunner: (props: { entries?: unknown[] }) => {
@@ -105,6 +116,8 @@ describe('ReviewScreen navigation & CardSession (S-1, S-2, S-13)', () => {
       { entry: sampleWord, card: { vocabId: 'apple' }, bridgeEntry: null } as never,
     ]);
     jest.mocked(rateCard).mockReset().mockResolvedValue({} as never);
+    jest.mocked(markStepPractised).mockReset().mockImplementation(async (_d, _c, step) => [step]);
+    jest.mocked(saveCheckResult).mockReset().mockResolvedValue({ passedAt: 1, rechecks: 0, recheckAt: 2, secured: false });
   });
 
   afterEach(() => {
@@ -236,5 +249,65 @@ describe('ReviewScreen navigation & CardSession (S-1, S-2, S-13)', () => {
       second.resolve([]);
       jest.advanceTimersByTime(100);
     });
+  });
+
+  it('hakt kapitelCheck nicht beim Öffnen oder Durchfallen ab, sondern erst bei Bestehen', async () => {
+    mockParams = { direction: 'en_to_de', mode: 'kapitelCheck', kapitel: 'ch1' };
+    let renderer!: ReactTestRenderer;
+    await act(async () => {
+      renderer = create(<ReviewScreen />);
+    });
+    await act(async () => {
+      renderer.update(<ReviewScreen />);
+    });
+    expect(markStepPractised).not.toHaveBeenCalled();
+
+    const runner = renderer.root.findByType(ChapterCheckRunner);
+    await act(async () => {
+      await runner.props.onResult('first', false);
+    });
+    expect(markStepPractised).not.toHaveBeenCalled();
+
+    await act(async () => {
+      await runner.props.onResult('first', true);
+    });
+    expect(markStepPractised).toHaveBeenCalledWith('en_to_de', 'ch1', 'kapitelCheck');
+    await act(async () => renderer.unmount());
+  });
+
+  it('behält in CardSession.onWrite den Kapitelkontext', async () => {
+    mockParams = { direction: 'en_to_de', mode: 'cards', kapitel: 'ch1' };
+    let renderer!: ReactTestRenderer;
+    await act(async () => {
+      renderer = create(<ReviewScreen />);
+    });
+    await act(async () => {
+      renderer.update(<ReviewScreen />);
+    });
+    const reveal = renderer.root
+      .findAllByType(ThemedButton)
+      .find((node) => node.props.label === translate('en', 'card.reveal'))!;
+    await act(async () => {
+      reveal.props.onPress();
+    });
+    const good = renderer.root.findAll(
+      (node) => node.props.accessibilityLabel === translate('en', 'rating.a11y', { label: translate('en', 'rating.good') })
+    )[0];
+    await act(async () => {
+      await good.props.onPress();
+    });
+    const writeBtn = renderer.root
+      .findAllByType(ThemedButton)
+      .find((node) => node.props.label === translate('en', 'mode.writing'))!;
+    await act(async () => {
+      writeBtn.props.onPress();
+    });
+    await act(async () => {
+      renderer.update(<ReviewScreen />);
+    });
+    const json = JSON.stringify(renderer.toJSON());
+    expect(json).toContain('Market');
+    expect(json).toContain('"1"');
+    await act(async () => renderer.unmount());
   });
 });

@@ -1,3 +1,4 @@
+import { Platform } from 'react-native';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 
 import { AufnahmeVergleich } from './aufnahme-vergleich';
@@ -36,8 +37,11 @@ const pcm = (seed: number): CapturedPcm => ({
   reachedLimit: false,
 });
 
+const originalOS = Platform.OS;
+
 beforeEach(() => {
   jest.clearAllMocks();
+  Object.defineProperty(Platform, 'OS', { configurable: true, value: originalOS });
   jest.mocked(spracherkennung).mockReturnValue({
     verfuegbar: true,
     art: 'geraet',
@@ -45,6 +49,10 @@ beforeEach(() => {
     erkenneDatei: jest.fn(async () => []),
     ladeSprache: mockLadeSprache,
   });
+});
+
+afterEach(() => {
+  Object.defineProperty(Platform, 'OS', { configurable: true, value: originalOS });
 });
 
 it('saves recording in an effect (not render) and releases it on unmount (S-12)', async () => {
@@ -114,5 +122,37 @@ it('hides previous recording word chips immediately when switching aufnahme A ->
   });
   expect(JSON.stringify(renderer.toJSON())).toContain(translate('en', 'vergleich.woerterLaeuft'));
   expect(JSON.stringify(renderer.toJSON())).not.toContain(translate('en', 'vergleich.woerterHinweis'));
+  await act(async () => renderer.unmount());
+});
+
+it('shows iOS privacy/download explanation when offline language is missing on iOS', async () => {
+  Object.defineProperty(Platform, 'OS', { configurable: true, value: 'ios' });
+  jest.mocked(spracherkennung).mockReturnValue({
+    verfuegbar: true,
+    art: 'geraet',
+    bereitschaft: jest.fn(async () => 'nicht-verfuegbar' as const),
+    erkenneDatei: jest.fn(async () => []),
+  });
+  let renderer!: ReactTestRenderer;
+  await act(async () => {
+    renderer = create(<AufnahmeVergleich text="Hallo" sprache="de" aufnahme={pcm(0.6)} kompakt />);
+  });
+  const text = JSON.stringify(renderer.toJSON());
+  expect(text).toContain(translate('en', 'recognition.iosOfflineExplain', { language: 'German' }));
+  expect(text).not.toContain(translate('en', 'vergleich.spracheFehlt', { language: 'German' }));
+  expect(text).not.toContain(translate('en', 'vergleich.spracheLaden'));
+  await act(async () => renderer.unmount());
+});
+
+it('keeps Android missing-language hint and download button when language can be downloaded', async () => {
+  Object.defineProperty(Platform, 'OS', { configurable: true, value: 'android' });
+  let renderer!: ReactTestRenderer;
+  await act(async () => {
+    renderer = create(<AufnahmeVergleich text="Hallo" sprache="de" aufnahme={pcm(0.7)} kompakt />);
+  });
+  const text = JSON.stringify(renderer.toJSON());
+  expect(text).toContain(translate('en', 'vergleich.spracheFehlt', { language: 'German' }));
+  expect(text).not.toContain(translate('en', 'recognition.iosOfflineExplain', { language: 'German' }));
+  expect(text).toContain(translate('en', 'vergleich.spracheLaden'));
   await act(async () => renderer.unmount());
 });

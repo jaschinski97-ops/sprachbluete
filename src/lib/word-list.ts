@@ -51,6 +51,8 @@ export type WordListItem = {
   roman: string | null;
   /** Die Bedeutung in der App-Sprache, wie sie angezeigt wird. */
   meaning: string;
+  /** Unterscheidender Beispiel-Hinweis bei doppelter Bedeutung innerhalb einer Liste. */
+  meaningHint?: string | null;
   /** Die Aufgabe der Schreibübung für die Richtung „Wort eintragen“. */
   writing: WritingPrompt;
 };
@@ -98,6 +100,15 @@ function romanOf(entry: VocabEntry): string | null {
   return roman && roman !== entry.term ? roman : null;
 }
 
+function exampleHintFor(entry: VocabEntry, direction: PairDirection): string | null {
+  const anchor = anchorOf(direction);
+  const translated = entry.exampleTranslations?.[anchor]?.trim();
+  if (translated) return translated;
+  if (anchor === 'de' && entry.exampleGerman?.trim()) return entry.exampleGerman.trim();
+  const note = entry.note?.trim();
+  return note || null;
+}
+
 export function wordListItem(entry: VocabEntry, direction: PairDirection, pool: VocabEntry[] = []): WordListItem {
   return {
     vocabId: entry.id,
@@ -105,6 +116,7 @@ export function wordListItem(entry: VocabEntry, direction: PairDirection, pool: 
     word: wordOf(entry, targetLanguageOf(direction)),
     roman: romanOf(entry),
     meaning: ankerwortFuer(entry, direction),
+    meaningHint: null,
     writing: buildWritingPrompt(entry, direction, pool),
   };
 }
@@ -132,9 +144,30 @@ export async function buildWordList(options: {
     now,
     size: options.size ?? WORD_LIST_SIZE,
   });
+  const anchor = anchorOf(direction);
+  const ordered = shuffled(chosen, seededRandom(options.seed ?? now));
+  const items = ordered.map((entry) => wordListItem(entry, direction, synonymPool));
+  const groups = new Map<string, number[]>();
+  items.forEach((item, index) => {
+    const key = normalizeMeaning(item.meaning, anchor);
+    if (!key) return;
+    const list = groups.get(key) ?? [];
+    list.push(index);
+    groups.set(key, list);
+  });
+  for (const indices of groups.values()) {
+    if (indices.length < 2) continue;
+    const hints = indices.map((index) => exampleHintFor(ordered[index], direction));
+    const distinct = new Set(hints.filter((hint): hint is string => Boolean(hint)));
+    if (distinct.size >= 2) {
+      indices.forEach((index, pos) => {
+        items[index] = { ...items[index], meaningHint: hints[pos] };
+      });
+    }
+  }
   return {
     direction,
-    items: shuffled(chosen, seededRandom(options.seed ?? now)).map((entry) => wordListItem(entry, direction, synonymPool)),
+    items,
     available: candidates.length,
   };
 }

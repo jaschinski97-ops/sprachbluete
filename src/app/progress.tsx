@@ -138,7 +138,10 @@ export default function ProgressScreen() {
       <CanDoCard direction={direction} stats={stats} />
 
       <ThemedText type="smallBold">{t('progress.numbersTitle')}</ThemedText>
-      {/* Sprachübergreifend: was heute passiert ist. */}
+      {/* Sprachübergreifend: Tageswerte, Serie und Verlauf über alle Lernsprachen. */}
+      <ThemedText type="small" themeColor="textSecondary">
+        {t('progress.allLanguagesNote')}
+      </ThemedText>
       <View style={styles.grid}>
         <Tile label={t('tile.reviewsToday')} value={String(stats.reviewsToday)} />
         <Tile label={t('tile.drillsToday')} value={String(stats.drillsToday)} hint={t('tile.drillsHint')} />

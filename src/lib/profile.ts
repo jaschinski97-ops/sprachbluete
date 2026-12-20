@@ -118,12 +118,26 @@ async function write(profile: LearnerProfile, store?: DataStore): Promise<Learne
  * Änderung des ersten ersatzlos weg. Serialisiert bleibt jedes Feld, das
  * zuletzt gemeint war, auch wirklich gesetzt.
  */
+const profileListeners = new Set<(profile: LearnerProfile) => void>();
+
+/** Benachrichtigt andere Bildschirme, wenn sich das Standardprofil ändert. */
+export function subscribeProfile(listener: (profile: LearnerProfile) => void): () => void {
+  profileListeners.add(listener);
+  return () => {
+    profileListeners.delete(listener);
+  };
+}
+
 async function update(
   store: DataStore | undefined,
   change: (current: LearnerProfile) => LearnerProfile
 ): Promise<LearnerProfile> {
   const db = store ?? (await getStore());
-  return withStoreLock(db, async () => write(change(await loadProfile(db)), db));
+  const next = await withStoreLock(db, async () => write(change(await loadProfile(db)), db));
+  if (store === undefined) {
+    for (const listener of profileListeners) listener(next);
+  }
+  return next;
 }
 
 /** Merkt sich, wo der Lernen-Reiter steht. `null` vergisst den Stand. */
@@ -131,7 +145,9 @@ export async function setReviewSpot(
   spot: ReviewSpot | null,
   store?: DataStore
 ): Promise<LearnerProfile> {
-  return update(store, (current) => ({ ...current, review: spot }));
+  return update(store, (current) =>
+    spot ? { ...current, language: targetLanguageOf(spot.direction), review: spot } : { ...current, review: null }
+  );
 }
 
 /** Merkt sich die Richtung des Gespräch-Reiters. */

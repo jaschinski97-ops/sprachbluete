@@ -1,12 +1,13 @@
 import { levelLabelKey } from '@/lib/learning-stages';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, TextInput, View } from 'react-native';
 
+import { LanguagePalette } from './character-palette';
 import { ENTER_PRUEFT } from './sentence-input';
 import { ThemedButton } from './themed-button';
 import { ThemedText } from './themed-text';
 import { ThemedView } from './themed-view';
-import { Spacing } from '@/constants/theme';
+import { Spacing, type ThemeColor } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import {
   hasPronunciationClip,
@@ -25,7 +26,7 @@ import {
 } from '@/lib/production/compare';
 import { ERKENNUNGS_FEHLER_KEYS, spracherkennung, type ErkennungsFehler, type ErkennungsNaht } from '@/lib/speaking/recognition';
 import { compareDialogue } from '@/lib/production/dialogue-compare';
-import { erkennungsLocale, zeigtUmschrift } from '@/lib/languages/definitions';
+import { erkennungsLocale, learningLanguage, zeigtUmschrift } from '@/lib/languages/definitions';
 
 /**
  * Rollenspiel aus den vorhandenen Situationen (Schritt 3, Lern-Reiter-Ausbau).
@@ -44,11 +45,17 @@ import { erkennungsLocale, zeigtUmschrift } from '@/lib/languages/definitions';
 
 // Selbstbewertung nach der Musterlösung (Gut/Schwer/Nochmal; „Leicht“ wird nie angeboten).
 // Der Wert fließt nur in die Zählung der „sicheren“ Zeilen, nicht in FSRS.
-const SELBST_RATINGS: { rating: Rating; key: TranslationKey }[] = [
+const SELBST_RATINGS: { rating: 1 | 2 | 3; key: TranslationKey }[] = [
   { rating: 3, key: 'rating.good' },
   { rating: 2, key: 'rating.hard' },
   { rating: 1, key: 'rating.again' },
 ];
+
+const SELF_RATING_COLORS: Record<1 | 2 | 3, { bg: ThemeColor; text: ThemeColor }> = {
+  3: { bg: 'rateGoodBg', text: 'rateGoodText' },
+  2: { bg: 'rateHardBg', text: 'rateHardText' },
+  1: { bg: 'rateAgainBg', text: 'rateAgainText' },
+};
 
 /**
  * Rollenspiel-Übung für eine Richtung: Szene wählen (oder per `situationId` direkt eine feste Szene), dann
@@ -59,10 +66,12 @@ export function RoleplayRunner({
   direction,
   situationId,
   onExit,
+  showBack = true,
 }: {
   direction: PairDirection;
   situationId?: string;
   onExit: () => void;
+  showBack?: boolean;
 }) {
   const { t, uiLanguage } = useLocale();
   const colors = useTheme();
@@ -165,9 +174,11 @@ export function RoleplayRunner({
         </View>
         {/* Verlassen auch hier: Die Szenenliste war der einzige Runner-Zweig
             ohne Rückweg (Nutzerbefund 21.09.2026). */}
-        <View style={styles.actions}>
-          <ThemedButton label={t('common.back')} onPress={onExit} />
-        </View>
+        {showBack ? (
+          <View style={styles.actions}>
+            <ThemedButton label={t('common.back')} onPress={onExit} />
+          </View>
+        ) : null}
         <View style={styles.szeneListe}>
           {szenen.map((situation) => (
             <Pressable
@@ -247,9 +258,11 @@ export function RoleplayRunner({
       </ThemedText>
       {/* Abbrechen mitten in der Szene — vorher gab es hier keinen Rückweg
           (Nutzerbefund 21.09.2026). */}
-      <View style={styles.actions}>
-        <ThemedButton label={t('common.back')} onPress={() => { void stopPronunciation(); onExit(); }} />
-      </View>
+      {showBack ? (
+        <View style={styles.actions}>
+          <ThemedButton label={t('common.back')} onPress={() => { void stopPronunciation(); onExit(); }} />
+        </View>
+      ) : null}
     </>
   );
 }
@@ -275,7 +288,7 @@ function SzeneZeile({
   erkennungImBrowser: boolean;
   onWeiter: (sicher: Rating | null) => void;
 }) {
-  const { t } = useLocale();
+  const { t, languageName } = useLocale();
   const colors = useTheme();
   const anDerReihe = zeile.speaker === 'learner';
   // Zustand der eigenen Zeile: Eingabe → Ergebnis des tolerant geprüften Vergleichs oder Selbstbewertung
@@ -285,6 +298,7 @@ function SzeneZeile({
   const [selbstOffen, setSelbstOffen] = useState(false);
   const [hoert, setHoert] = useState(false);
   const [erkennungsFehler, setErkennungsFehler] = useState<ErkennungsFehler | null>(null);
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const mountedRef = useRef(true);
   const advancedRef = useRef(false);
   const playSeqRef = useRef(0);
@@ -422,6 +436,21 @@ function SzeneZeile({
                 accessibilityLabel={t('production.inputA11y')}
                 style={[styles.input, { color: colors.text, borderColor: colors.borderSubtle }]}
               />
+              {learningLanguage(sprache).palette !== null ? (
+                <>
+                  <ThemedButton
+                    label={`${t('writing.paletteToggle')} · ${paletteOpen ? '−' : '+'}`}
+                    accessibilityState={{ expanded: paletteOpen }}
+                    onPress={() => setPaletteOpen((value) => !value)}
+                  />
+                  {paletteOpen ? (
+                    <LanguagePalette
+                      language={sprache}
+                      onInsert={(character) => setEingabe((current) => current + character)}
+                    />
+                  ) : null}
+                </>
+              ) : null}
               <View style={styles.actions}>
                 <ThemedButton
                   label={t('dictation.check')}
@@ -458,7 +487,9 @@ function SzeneZeile({
               </View>
               {erkennungsFehler ? (
                 <ThemedText type="small" themeColor="error" accessibilityLiveRegion="polite">
-                  {t(ERKENNUNGS_FEHLER_KEYS[erkennungsFehler])}
+                  {Platform.OS === 'ios' && erkennungsFehler === 'sprache-fehlt'
+                    ? t('recognition.iosOfflineExplain', { language: languageName(sprache) })
+                    : t(ERKENNUNGS_FEHLER_KEYS[erkennungsFehler])}
                 </ThemedText>
               ) : null}
               {hatErkennung && erkennungImBrowser ? (
@@ -513,10 +544,12 @@ function SzeneZeile({
                     onPress={() => weiter(rating)}
                     accessibilityRole="button"
                     accessibilityLabel={t('rating.a11y', { label: t(key) })}
-                    style={({ pressed }) => [styles.tapTarget, pressed && styles.pressed]}>
-                    <ThemedText type="small" themeColor="textSecondary">
-                      {t(key)}
-                    </ThemedText>
+                    style={({ pressed }) => [pressed && styles.pressed]}>
+                    <View style={[styles.ratingPill, { backgroundColor: colors[SELF_RATING_COLORS[rating].bg] }]}>
+                      <ThemedText type="smallBold" style={{ color: colors[SELF_RATING_COLORS[rating].text] }}>
+                        {t(key)}
+                      </ThemedText>
+                    </View>
                   </Pressable>
                 ))}
               </View>
@@ -532,6 +565,14 @@ const styles = StyleSheet.create({
   tapTarget: {
     minHeight: 44,
     justifyContent: 'center',
+  },
+  ratingPill: {
+    minHeight: 44,
+    paddingVertical: Spacing.two,
+    paddingHorizontal: Spacing.three,
+    borderRadius: Spacing.two,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   headerRow: {
     flexDirection: 'row',

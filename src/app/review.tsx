@@ -153,10 +153,12 @@ function ZurueckZurUebersicht() {
       <Pressable
         accessibilityRole="link"
         style={({ pressed }) => [styles.backLink, pressed && styles.backPressed]}>
-        <Ionicons name="arrow-back" size={15} color={theme.textSecondary} />
-        <ThemedText type="small" themeColor="textSecondary">
-          {t('review.backToOverview')}
-        </ThemedText>
+        <View style={styles.backLinkRow}>
+          <Ionicons name="arrow-back" size={15} color={theme.textSecondary} />
+          <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
+            {t('review.backToOverview')}
+          </ThemedText>
+        </View>
       </Pressable>
     </Link>
   );
@@ -499,10 +501,13 @@ function ReviewBody({
   const ziel = zielFuerDirection(direction);
 
   // Einen Kapitelschritt öffnen und als geübt merken (Häkchen in der Liste).
+  // `kapitelCheck` wird erst bei bestandenem Check abgehakt, nie beim bloßen Öffnen.
   const openChapterStep = (picked: Mode, chapter: LearningChapter) => {
-    void markStepPractised(direction, chapter.id, picked)
-      .then((steps) => setChapterPractised(chapter.id, steps))
-      .catch(() => {});
+    if (picked !== 'kapitelCheck') {
+      void markStepPractised(direction, chapter.id, picked)
+        .then((steps) => setChapterPractised(chapter.id, steps))
+        .catch(() => {});
+    }
     setPractice({
       mode: picked,
       prevMode: mode,
@@ -560,7 +565,7 @@ function ReviewBody({
     if (!chapterParam || chapters === null || chaptersDirection.current !== direction) return;
     let cancelled = false;
     const chapter = chapters.find((item) => item.id === chapterParam);
-    if (mode !== 'path') {
+    if (mode !== 'path' && mode !== 'kapitelCheck') {
       if (chapterParam === FOUNDATIONS_ID) {
         void markStepPractised(direction, FOUNDATIONS_ID, mode)
           .then((saved) => { if (!cancelled) setChapterPractised(FOUNDATIONS_ID, saved); })
@@ -664,12 +669,16 @@ function ReviewBody({
     const currentNow = Date.now();
     const record = await saveCheckResult(direction, chapterId, kind, passed, currentNow);
     setNow(currentNow);
+    const nextSteps = (kind === 'first' || kind === 'recheck') && passed
+      ? await markStepPractised(direction, chapterId, 'kapitelCheck').catch(() => null)
+      : null;
     setChaptersState((prev) => {
       if (!prev || prev.direction !== direction) return prev;
       return {
         ...prev,
         checks: record ? { ...prev.checks, [chapterId]: record } : prev.checks,
         finished: kind === 'first' && passed ? [...new Set([...prev.finished, chapterId])] : prev.finished,
+        practised: nextSteps ? { ...prev.practised, [chapterId]: nextSteps } : prev.practised,
       };
     });
     if (kind === 'first' && passed) {
@@ -830,7 +839,7 @@ function ReviewBody({
               mode: 'writing',
               prevMode: mode,
               prev: activePractice,
-              chapter: null,
+              chapter: practiceChapter,
               foundations: false,
               writingPack: entries,
             });
@@ -875,11 +884,11 @@ function ReviewBody({
           onExit={handleExit}
         />
       ) : mode === 'lesestoffe' ? (
-        <ReadingTextsRunner key={`${direction}:${practiceChapter?.id ?? 'all'}`} direction={direction} situationId={practiceChapter?.id} onExit={handleExit} />
+        <ReadingTextsRunner key={`${direction}:${practiceChapter?.id ?? 'all'}`} direction={direction} situationId={practiceChapter?.id} showBack={false} onExit={handleExit} />
       ) : mode === 'sagen' ? (
         <ProductionRunner key={`${direction}:${freeStage ?? 'all'}`} direction={direction} stage={freeStage} onExit={handleExit} />
       ) : mode === 'rollenspiel' ? (
-        <RoleplayRunner key={`${direction}:${practiceChapter?.id ?? 'all'}`} direction={direction} situationId={practiceChapter?.id} onExit={handleExit} />
+        <RoleplayRunner key={`${direction}:${practiceChapter?.id ?? 'all'}`} direction={direction} situationId={practiceChapter?.id} showBack={false} onExit={handleExit} />
       ) : mode === 'speaking' ? (
         // Thai: die gemessene Tonkontur-Übung (AE-48). Englisch/Spanisch:
         // Nachsprechen mit Musterlösung und ehrlicher Selbst-Einschätzung —
@@ -1661,11 +1670,15 @@ const styles = StyleSheet.create({
   },
   /** Rückweg zur Übersicht — dezente Zeile über dem Titel, volle Tipphöhe. */
   backLink: {
+    minHeight: 44,
+    justifyContent: 'center',
+    alignSelf: 'flex-start',
+  },
+  backLinkRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    flexWrap: 'nowrap',
     gap: Spacing.one,
-    minHeight: 44,
-    alignSelf: 'flex-start',
   },
   backPressed: {
     opacity: 0.7,

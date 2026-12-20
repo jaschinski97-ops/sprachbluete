@@ -57,11 +57,23 @@ test('ein Kapitel hat acht Schritte in vier Phasen, der Check zuletzt', () => {
   expect(phases.flatMap((phase) => phase.steps.map((entry) => entry.index))).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
 });
 
-test('der nächste Schritt ist der erste noch nicht geöffnete', () => {
+test('der nächste Schritt ist der erste noch nicht erledigte; kapitelCheck erst nach Bestehen', () => {
   const steps = chapterSteps('de_to_en', A);
   expect(nextOpenStep(steps, [])).toBe(0);
   expect(nextOpenStep(steps, ['sentenceListening', 'cards'])).toBe(1);
-  expect(nextOpenStep(steps, steps.map(([mode]) => mode))).toBe(steps.length);
+  // Auch wenn ein früherer Lauf `kapitelCheck` beim Öffnen gespeichert hat,
+  // bleibt der Check offen, bis das Kapitel bestanden/abgeschlossen ist.
+  expect(nextOpenStep(steps, steps.map(([mode]) => mode))).toBe(7);
+  expect(nextOpenStep(steps, steps.map(([mode]) => mode), true)).toBe(steps.length);
+  const next = nextStepFor(
+    'de_to_en',
+    [A],
+    [FOUNDATIONS_ID],
+    { 'greeting-A1': steps.map(([mode]) => mode) },
+    'beginner'
+  );
+  expect(next?.stepIndex).toBe(7);
+  expect(next?.step?.[0]).toBe('kapitelCheck');
 });
 
 test('Anfänger beginnen mit Kapitel 0, danach das erste offene Kapitel ihrer Stufe', () => {

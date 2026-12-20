@@ -7,11 +7,12 @@ import { ThemedText } from './themed-text';
 import { ThemedView } from './themed-view';
 
 import { Spacing } from '@/constants/theme';
-import { useTheme, useToneColor } from '@/hooks/use-theme';
+import { useTheme } from '@/hooks/use-theme';
 import { useLocale } from '@/lib/i18n';
 import { eigeneSchrift, learningLanguage } from '@/lib/languages/definitions';
 import { type PairDirection, targetLanguageOf } from '@/lib/languages/types';
 import type { LearningStage } from '@/lib/learning-stages';
+import { compareWriting, type WritingVerdict } from '@/lib/writing/compare';
 import {
   buildWordList,
   checkWordListAnswer,
@@ -88,7 +89,6 @@ function WordListRound({
   onExit: () => void;
 }) {
   const theme = useTheme();
-  const toneColor = useToneColor();
   const { t, languageName } = useLocale();
   const language = targetLanguageOf(direction);
   const setMode = onMode;
@@ -100,6 +100,7 @@ function WordListRound({
   const [phase, setPhase] = useState<Phase>('study');
   const [drafts, setDrafts] = useState<string[]>([]);
   const [answers, setAnswers] = useState<WordListAnswer[]>([]);
+  const [verdicts, setVerdicts] = useState<(WritingVerdict | null)[]>([]);
   // Zuletzt fokussiertes Feld: Das Sonderzeichen aus der Palette wird dort angehängt.
   const [focused, setFocused] = useState(0);
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -146,7 +147,13 @@ function WordListRound({
   const check = () => {
     if (!list) return;
     const checked = list.items.map((item, index) => checkWordListAnswer(item, mode, drafts[index] ?? ''));
+    const checkedVerdicts = list.items.map((item, index) =>
+      mode === 'word'
+        ? compareWriting(drafts[index] ?? '', { language: item.writing.language, targets: item.writing.targets })
+        : null
+    );
     setAnswers(checked);
+    setVerdicts(checkedVerdicts);
     pending.current = { answers: checked, mode };
     setPhase('checked');
     setPaletteOpen(false);
@@ -261,7 +268,12 @@ function WordListRound({
             {item.roman ? <ThemedText type="small" themeColor="textSecondary">{item.roman}</ThemedText> : null}
           </View>
         );
-        const meaningCell = <ThemedText style={[styles.cell, styles.meaning]}>{item.meaning}</ThemedText>;
+        const meaningCell = (
+          <View style={styles.cell}>
+            <ThemedText style={styles.meaning}>{item.meaning}</ThemedText>
+            {item.meaningHint ? <ThemedText type="small" themeColor="textSecondary">{item.meaningHint}</ThemedText> : null}
+          </View>
+        );
         const input = (
           <TextInput
             ref={(element) => { inputs.current[index] = element; }}
@@ -285,7 +297,7 @@ function WordListRound({
             key={item.vocabId}
             style={[
               styles.row,
-              { borderColor: phase === 'checked' ? (ok ? toneColor('mid') : toneColor('falling')) : theme.cardBorder },
+              { borderColor: phase === 'checked' ? (ok ? theme.success : theme.error) : theme.cardBorder },
             ]}>
             <View style={styles.pair}>
               {hidesMeaning ? wordCell : phase === 'study' ? wordCell : phase === 'quiz' ? input : <Given answer={answer} />}
@@ -293,10 +305,18 @@ function WordListRound({
             </View>
             {phase === 'checked' && answer ? (
               <View style={styles.solution}>
-                <ThemedText type="small">
-                  {ok ? '✓ ' : '✗ '}
-                  {hidesMeaning ? item.meaning : item.writing.solution}
-                </ThemedText>
+                <View style={styles.solutionText}>
+                  <ThemedText type="small">
+                    {ok ? '✓ ' : '✗ '}
+                    {hidesMeaning ? item.meaning : item.writing.solution}
+                  </ThemedText>
+                  {!hidesMeaning && verdicts[index]?.message ? (
+                    <ThemedText type="small" themeColor="textSecondary">
+                      {t(verdicts[index]!.message!.key, verdicts[index]!.message!.params)}
+                      {verdicts[index]!.article ? ` ${t('writing.correctArticle', { article: verdicts[index]!.article! })}` : ''}
+                    </ThemedText>
+                  ) : null}
+                </View>
                 {/* Nur bei einer eigenen Antwort: ein Synonym, das die Liste nicht kennt. */}
                 {!ok && hidesMeaning && answer.given.trim() ? (
                   <ThemedButton label={t('wordList.accept')} onPress={() => accept(index)} />
@@ -412,6 +432,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: Spacing.two,
+  },
+  solutionText: {
+    flex: 1,
+    minWidth: 0,
+    gap: 2,
   },
   actions: {
     flexDirection: 'row',

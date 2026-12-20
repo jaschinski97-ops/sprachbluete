@@ -368,8 +368,8 @@ function TrauerkirscheSzene({ aktiv }: { aktiv: boolean }) {
       <Vorhang straenge={STRAENGE_RECHTS} seite="rechts" aktiv={aktiv} />
       {/* Der tragende Ast am oberen Rand — ruhig, die Stränge wehen. */}
       <Svg style={styles.oben} width={width} height={30 * m} viewBox={`0 0 ${VB_B} 30`}>
-        <Path d="M-10 6 C 30 2, 80 10, 130 4" stroke={theme.branch} strokeWidth={7} strokeLinecap="round" fill="none" />
-        <Path d="M245 4 C 290 10, 340 2, 385 6" stroke={theme.branch} strokeWidth={7} strokeLinecap="round" fill="none" />
+        <Path d="M-10 4 C 30 1, 80 8, 132 -2" stroke={theme.branch} strokeWidth={4} strokeLinecap="round" fill="none" />
+        <Path d="M243 -2 C 295 8, 345 1, 385 4" stroke={theme.branch} strokeWidth={4} strokeLinecap="round" fill="none" />
       </Svg>
     </>
   );

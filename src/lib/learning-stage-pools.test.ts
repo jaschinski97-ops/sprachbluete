@@ -102,12 +102,22 @@ describe('Karteikarten je Stufe', () => {
     expect(new Set(queue.map((item) => item.entry.id))).toEqual(ids);
   });
 
-  it('die Heutige Runde nimmt neue Karten nur aus der gewählten Stufe', async () => {
-    const round = await buildTodayRound('de_to_th', await freshStore(), T0, 'pro');
-    expect(round.due.length).toBeGreaterThan(0);
-    expect(round.due.every((item) => PRO.has(item.entry.id))).toBe(true);
-    const beginner = await buildTodayRound('de_to_th', await freshStore(), T0, 'beginner');
-    expect(beginner.due.every((item) => isBeginner(item.entry.id))).toBe(true);
+  it('die Heutige Runde zieht keine neuen Karten und behält fällige Wiederholungen stufenübergreifend', async () => {
+    const emptyRound = await buildTodayRound('de_to_th', await freshStore(), T0, 'pro');
+    expect(emptyRound.due).toEqual([]);
+    const emptyBeginner = await buildTodayRound('de_to_th', await freshStore(), T0, 'beginner');
+    expect(emptyBeginner.due).toEqual([]);
+
+    const store = await freshStore();
+    await ensureCardStates('de_to_th', store, T0);
+    const cards = await loadCardStatesForDirection('de_to_th', store);
+    const proCard = cards.find((card) => PRO.has(card.vocabId))!;
+    await rateCard(proCard, 3, store, T0);
+
+    const round = await buildTodayRound('de_to_th', store, T0 + 30 * DAY_MS, 'beginner');
+    expect(round.due).toHaveLength(1);
+    expect(round.due[0].entry.id).toBe(proCard.vocabId);
+    expect(round.due[0].card.state).not.toBe('new');
   });
 });
 

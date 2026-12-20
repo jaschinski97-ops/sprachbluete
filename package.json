@@ -54,7 +54,7 @@
   "scripts": {
     "start": "expo start --max-workers 2",
     "ios": "expo run:ios",
-    "web": "expo start --web --max-workers 2",
+    "web": "npm run web:content && expo start --web --max-workers 2",
     "lint": "expo lint",
     "test": "jest",
     "test:watch": "jest --watch",

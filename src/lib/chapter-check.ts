@@ -43,7 +43,24 @@ export type CheckQuestion = {
   correctIndex: number;
   /** Nur bei Schreibfragen: Auftrag, zulässige Antworten und Lösung. */
   writing?: WritingPrompt;
+  /** Nur bei Schreibfragen: Lesehilfe zur Lösung (erst nach der Auswertung!). */
+  solutionRoman?: string;
 };
+
+/** Lösungstext einer Schreibfrage, wahlweise mit oder ohne Lesehilfe. */
+export function writeQuestionSolution(question: CheckQuestion, showRoman: boolean): string {
+  const writing = question.writing;
+  if (!writing) return question.options[question.correctIndex] ?? '';
+  const base = writing.solution;
+  if (showRoman) {
+    if (question.solutionRoman && !base.includes(question.solutionRoman)) {
+      return `${base} · ${question.solutionRoman}`;
+    }
+    return base;
+  }
+  const suffix = question.solutionRoman ? ` · ${question.solutionRoman}` : '';
+  return suffix && base.endsWith(suffix) ? base.slice(0, -suffix.length) : base;
+}
 
 const unique = (items: readonly string[]) => [...new Set(items.map((item) => item.trim()).filter(Boolean))];
 
@@ -71,12 +88,14 @@ export function buildChapterCheck(
     const distractors = shuffled(meanings.filter((other) => other !== meaning), random).slice(0, 3);
     if (distractors.length < 2) continue;
     const options = shuffled([meaning, ...distractors], random);
+    const prompt = entry.language === target ? termWithArticle(entry) : entry.term;
+    const wordRoman = lesehilfe ? readingOf(entry) : '';
     wordQuestions.push({
       id: `w:${entry.id}`,
       kind: 'word',
       vocabId: entry.id,
-      prompt: entry.language === target ? termWithArticle(entry) : entry.term,
-      roman: lesehilfe ? readingOf(entry) : undefined,
+      prompt,
+      roman: wordRoman && wordRoman !== prompt ? wordRoman : undefined,
       options,
       correctIndex: options.indexOf(meaning),
     });
@@ -91,6 +110,8 @@ export function buildChapterCheck(
     if (writeQuestions.length >= CHECK_WRITTEN) break;
     if (askedIds.has(entry.id) || asked.has(meaning) || !canBuildWritingPrompt(entry, direction)) continue;
     const writing = buildWritingPrompt(entry, direction, [...pool]);
+    const reading = lesehilfe ? readingOf(entry) : '';
+    const solutionRoman = reading && reading !== entry.term ? reading : undefined;
     asked.add(meaning);
     writeQuestions.push({
       id: `t:${entry.id}`,
@@ -100,6 +121,7 @@ export function buildChapterCheck(
       options: [],
       correctIndex: -1,
       writing,
+      solutionRoman,
     });
   }
 
@@ -113,7 +135,7 @@ export function buildChapterCheck(
         id: `s:${task.id}`,
         kind: 'sentence',
         prompt: task.text,
-        roman: lesehilfe && task.roman ? task.roman : undefined,
+        roman: lesehilfe && task.roman && task.roman !== task.text ? task.roman : undefined,
         options,
         correctIndex: options.indexOf(correct),
       };

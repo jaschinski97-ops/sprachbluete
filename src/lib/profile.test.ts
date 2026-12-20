@@ -1,4 +1,5 @@
-import { loadProfile, setConversationDirection, setLanguage, setReviewSpot } from './profile';
+import { loadProfile, setConversationDirection, setLanguage, setReviewSpot, subscribeProfile } from './profile';
+import * as storage from './storage';
 import { DataStore, MemoryDataStore } from './storage';
 
 async function freshStore(): Promise<DataStore> {
@@ -42,5 +43,29 @@ describe('Profil-Schreibzugriffe', () => {
     // Richtung des Gespräch-Reiters überlebt ihn.
     expect(profile.review).toEqual({ direction: 'th_to_en', mode: 'cards' });
     expect(profile.conversation).toBe('en_to_de');
+  });
+
+  it('synchronisiert language bei setReviewSpot und benachrichtigt subscribeProfile im Standard-Store', async () => {
+    const store = await freshStore();
+    await setLanguage('en', store);
+    await setReviewSpot({ direction: 'de_to_fr', mode: 'path' }, store);
+    const synced = await loadProfile(store);
+    expect(synced.language).toBe('fr');
+    expect(synced.review).toEqual({ direction: 'de_to_fr', mode: 'path' });
+
+    const defaultStore = await freshStore();
+    const getStoreSpy = jest.spyOn(storage, 'getStore').mockResolvedValue(defaultStore);
+    const received: string[] = [];
+    const unsubscribe = subscribeProfile((next) => received.push(next.language));
+    try {
+      await setReviewSpot({ direction: 'de_to_ja', mode: 'path' });
+      expect(received).toEqual(['ja']);
+      unsubscribe();
+      await setReviewSpot({ direction: 'de_to_fr', mode: 'path' });
+      expect(received).toEqual(['ja']);
+    } finally {
+      unsubscribe();
+      getStoreSpy.mockRestore();
+    }
   });
 });

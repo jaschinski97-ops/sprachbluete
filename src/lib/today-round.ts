@@ -5,7 +5,7 @@ import { hoerDrillFuer } from './languages/definitions';
 import { anchorOf, type PairDirection } from './languages/types';
 import { targetLanguageOf } from './languages/types';
 import type { LearningStage } from './learning-stages';
-import { loadReviewLog, type ReviewDayLog } from './review-log';
+import { directionDrillKey, loadReviewLog, type ReviewDayLog } from './review-log';
 import { buildReviewQueue, type ReviewItem } from './review-session';
 import { type DataStore } from './storage';
 
@@ -137,7 +137,8 @@ export function planTodayRound(input: RoundPlanInput): RoundSegment[] {
  */
 export function schwaecheAusLog(
   tage: ReviewDayLog[],
-  jetzt: number = Date.now()
+  jetzt: number = Date.now(),
+  direction?: PairDirection
 ): Partial<Record<RoundKind, RoundWeakness>> {
   const siebenTage = new Set<string>();
   for (let offset = 0; offset < 7; offset++) {
@@ -149,9 +150,22 @@ export function schwaecheAusLog(
     siebenTage.add(`${d.getFullYear()}-${m}-${tag}`);
   }
 
+  const prefix = direction ? directionDrillKey(direction, '') : null;
   const summen = new Map<string, RoundWeakness>();
   for (const tag of tage) {
-    if (!siebenTage.has(tag.date) || !tag.byDrill) continue;
+    if (!siebenTage.has(tag.date)) continue;
+    if (prefix && tag.byDirectionDrill) {
+      for (const [schluessel, stand] of Object.entries(tag.byDirectionDrill)) {
+        if (!stand || !schluessel.startsWith(prefix)) continue;
+        const art = schluessel.slice(prefix.length);
+        const bis = summen.get(art) ?? { total: 0, correct: 0 };
+        bis.total += stand.total;
+        bis.correct += stand.correct;
+        summen.set(art, bis);
+      }
+      continue;
+    }
+    if (!tag.byDrill) continue;
     for (const [art, stand] of Object.entries(tag.byDrill)) {
       if (!stand) continue;
       const bis = summen.get(art) ?? { total: 0, correct: 0 };
@@ -215,10 +229,13 @@ export async function buildTodayRound(
   direction: PairDirection,
   store?: DataStore,
   jetzt: number = Date.now(),
-  /** Neue Karten nur aus dieser Stufe; fällige Wiederholungen aus allen. */
+  /** Optionaler Stufenfilter für den Aufrufer; die Kartenrunde selbst zieht nur fällige Wiederholungen. */
   stage?: LearningStage
 ): Promise<TodayRound> {
-  const due = await buildReviewQueue(direction, store, jetzt, undefined, stage);
+  // Nur echte fällige Wiederholungen (ohne neue Karten), damit bei z. B.
+  // reviewDue = 1 nicht still neun neue Wörter in die Runde rutschen.
+  const due = (await buildReviewQueue(direction, store, jetzt, undefined, stage))
+    .filter((item) => item.card.state !== 'new');
   const tage = await loadReviewLog(store);
   const plan = planTodayRound({
     dueCount: due.length,
@@ -228,7 +245,7 @@ export async function buildTodayRound(
       diktat: bereichVerfuegbar(direction, 'diktat'),
       shadowing: bereichVerfuegbar(direction, 'shadowing'),
     },
-    schwaeche: schwaecheAusLog(tage, jetzt),
+    schwaeche: schwaecheAusLog(tage, jetzt, direction),
   });
   return { plan, due };
 }

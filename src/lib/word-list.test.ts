@@ -1,3 +1,4 @@
+import * as reviewSession from './review-session';
 import { loadAllCardStates, seedVocabulary } from './repository';
 import { loadReviewLog } from './review-log';
 import { MemoryDataStore } from './storage';
@@ -161,5 +162,73 @@ describe('Wortliste mit Karten', () => {
     expect(ids).toContain(list.items[0].vocabId);
     // Die richtig geschriebenen kommen nicht sofort wieder.
     expect(ids.filter((id) => list.items.slice(1).some((item) => item.vocabId === id))).toHaveLength(0);
+  });
+
+  it('ergänzt unterschiedliche Beispiel-Hinweise bei doppelten Bedeutungen in derselben Liste', async () => {
+    const store = await freshStore();
+    const spy = jest.spyOn(reviewSession, 'ensureCardStates').mockResolvedValueOnce({
+      entries: [
+        {
+          id: 'fr-elle',
+          language: 'fr',
+          term: 'elle',
+          romanization: '/ɛl/',
+          german: 'sie',
+          translations: { de: 'sie' },
+          exampleGerman: 'Sie arbeitet in einem Laden.',
+          exampleTranslations: { de: 'Sie arbeitet in einem Laden.' },
+          partOfSpeech: 'pronoun',
+          register: 'neutral',
+          isConcrete: false,
+          sourceVerified: false,
+          syllables: [],
+          generatedAt: 1,
+        },
+        {
+          id: 'fr-ils',
+          language: 'fr',
+          term: 'ils',
+          romanization: '/il/',
+          german: 'sie',
+          translations: { de: 'sie' },
+          exampleGerman: 'Sie kommen aus Japan.',
+          exampleTranslations: { de: 'Sie kommen aus Japan.' },
+          partOfSpeech: 'pronoun',
+          register: 'neutral',
+          isConcrete: false,
+          sourceVerified: false,
+          syllables: [],
+          generatedAt: 2,
+        },
+        {
+          id: 'fr-oui',
+          language: 'fr',
+          term: 'oui',
+          romanization: '/wi/',
+          german: 'ja',
+          translations: { de: 'ja' },
+          exampleGerman: 'Ja, gerne.',
+          exampleTranslations: { de: 'Ja, gerne.' },
+          partOfSpeech: 'adverb',
+          register: 'neutral',
+          isConcrete: false,
+          sourceVerified: false,
+          syllables: [],
+          generatedAt: 3,
+        },
+      ],
+      cards: [],
+    });
+    try {
+      const list = await buildWordList({ direction: 'de_to_fr', store, now: T0, seed: 1 });
+      const elle = list.items.find((item) => item.vocabId === 'fr-elle')!;
+      const ils = list.items.find((item) => item.vocabId === 'fr-ils')!;
+      const oui = list.items.find((item) => item.vocabId === 'fr-oui')!;
+      expect(elle.meaningHint).toBe('Sie arbeitet in einem Laden.');
+      expect(ils.meaningHint).toBe('Sie kommen aus Japan.');
+      expect(oui.meaningHint).toBeNull();
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

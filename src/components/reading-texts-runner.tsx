@@ -27,6 +27,7 @@ import {
 } from '@/lib/reading-texts';
 import { activeVocabularyFor } from '@/data/active-vocabulary';
 import { ohneWortabstand, zeigtUmschrift } from '@/lib/languages/definitions';
+import { saveReadingAid, useReadingAid } from '@/lib/reading-aid';
 
 /**
  * Längere Hör- und Lesetexte (Schritt 4, Lern-Reiter-Ausbau): Die
@@ -49,10 +50,12 @@ export function ReadingTextsRunner({
   direction,
   situationId,
   onExit,
+  showBack = true,
 }: {
   direction: PairDirection;
   situationId?: string;
   onExit: () => void;
+  showBack?: boolean;
 }) {
   const { t, uiLanguage } = useLocale();
   const loadKey = `${direction}:${uiLanguage}:${situationId ?? ''}`;
@@ -118,6 +121,11 @@ export function ReadingTextsRunner({
     return (
       <TextAnsicht
         situation={gewaehlt}
+        backLabel={
+          situationId
+            ? (showBack ? t('common.back') : null)
+            : t('roleplay.otherScene')
+        }
         onExit={() => {
           void stopPronunciation();
           if (situationId) onExit();
@@ -150,15 +158,17 @@ export function ReadingTextsRunner({
         <ThemedText type="small" themeColor="textSecondary">
           {t('texts.pick')}
         </ThemedText>
-        <Pressable
-          onPress={onExit}
-          accessibilityRole="button"
-          accessibilityLabel={t('drill.exit')}
-          style={({ pressed }) => [styles.tapTarget, pressed && styles.pressed]}>
-          <ThemedText type="small" themeColor="textSecondary">
-            {t('drill.exit')}
-          </ThemedText>
-        </Pressable>
+        {showBack ? (
+          <Pressable
+            onPress={onExit}
+            accessibilityRole="button"
+            accessibilityLabel={t('drill.exit')}
+            style={({ pressed }) => [styles.tapTarget, pressed && styles.pressed]}>
+            <ThemedText type="small" themeColor="textSecondary">
+              {t('drill.exit')}
+            </ThemedText>
+          </Pressable>
+        ) : null}
       </View>
       <View style={styles.szeneListe}>
         {stoff.map((eintrag) => (
@@ -199,22 +209,27 @@ export function ReadingTextsRunner({
 /** Eine geöffnete Szene: Zeilen mit Antipp-Wörtern, Vorlesen, Fragen. */
 function TextAnsicht({
   situation,
+  backLabel,
   onExit,
   onBeenden,
 }: {
   situation: ConversationSituation;
+  backLabel?: string | null;
   onExit: () => void;
   onBeenden: () => void;
 }) {
   const { t, uiLanguage } = useLocale();
   const colors = useTheme();
   const sprache = targetLanguageOf(situation.direction);
+  const readingAidVisible = useReadingAid();
+  const hasReadingAid = zeigtUmschrift(sprache);
+  const showRoman = hasReadingAid && readingAidVisible;
   // Nur der Wortschatz der Lernsprache (sonst trifft ein deutscher Text auf
   // englische Einträge), Bedeutung in der App-Sprache wie die Zeilen selbst.
   const zeilenTokens = useMemo(() => {
     const pool = activeVocabularyFor(sprache);
     return situation.scriptTurns.map((zeile) =>
-      tokenisiereFuerAntippen(zeile.thai, pool, !ohneWortabstand(sprache), uiLanguage)
+      tokenisiereFuerAntippen(zeile.thai, pool, !ohneWortabstand(sprache), uiLanguage, sprache)
     );
   }, [situation, sprache, uiLanguage]);
   // `woerter`: zuletzt angetippte Wörter (höchstens 3, neuestes vorn) für die Bedeutungsleiste unter der Zeile;
@@ -275,7 +290,17 @@ function TextAnsicht({
         </>
       );
     }
-    return <FrageAnsicht key={frage.id} showRoman={zeigtUmschrift(sprache)} frage={frage} weiter={() => setFragenStufe((v) => (v ?? 0) + 1)} />;
+    return (
+      <FrageAnsicht
+        key={frage.id}
+        hasReadingAid={hasReadingAid}
+        readingAidVisible={readingAidVisible}
+        showRoman={showRoman}
+        turns={situation.scriptTurns}
+        frage={frage}
+        weiter={() => setFragenStufe((v) => (v ?? 0) + 1)}
+      />
+    );
   }
 
   return (
@@ -284,19 +309,34 @@ function TextAnsicht({
         <ThemedText type="small" themeColor="textSecondary">
           {situation.title}
         </ThemedText>
-        <Pressable
-          onPress={onExit}
-          accessibilityRole="button"
-          accessibilityLabel={t('common.back')}
-          style={({ pressed }) => [styles.tapTarget, pressed && styles.pressed]}>
-          <ThemedText type="small" themeColor="textSecondary">
-            {t('common.back')}
-          </ThemedText>
-        </Pressable>
+        {backLabel !== null ? (
+          <Pressable
+            onPress={onExit}
+            accessibilityRole="button"
+            accessibilityLabel={backLabel ?? t('common.back')}
+            style={({ pressed }) => [styles.tapTarget, pressed && styles.pressed]}>
+            <ThemedText type="small" themeColor="textSecondary">
+              {backLabel ?? t('common.back')}
+            </ThemedText>
+          </Pressable>
+        ) : null}
       </View>
       <ThemedText type="small" themeColor="textSecondary">
         {situation.setting}
       </ThemedText>
+      {hasReadingAid ? (
+        <View style={styles.actions}>
+          <Pressable
+            onPress={() => void saveReadingAid(!readingAidVisible).catch(() => {})}
+            accessibilityRole="button"
+            accessibilityLabel={t(readingAidVisible ? 'readingAid.hide' : 'readingAid.show')}
+            style={({ pressed }) => [styles.tapTarget, pressed && styles.pressed]}>
+            <ThemedText type="small" style={{ color: colors.accent }}>
+              {t(readingAidVisible ? 'readingAid.hide' : 'readingAid.show')}
+            </ThemedText>
+          </Pressable>
+        </View>
+      ) : null}
 
       {situation.scriptTurns.map((zeile, i) => {
         const tokens = zeilenTokens[i];
@@ -342,7 +382,7 @@ function TextAnsicht({
                 )
               )}
             </View>
-            {zeigtUmschrift(sprache) ? <ThemedText type="small" themeColor="textSecondary">
+            {showRoman && zeile.roman ? <ThemedText type="small" themeColor="textSecondary">
               {zeile.roman}
             </ThemedText> : null}
 
@@ -352,7 +392,7 @@ function TextAnsicht({
                   .filter((w) => zeile.thai.includes(w.text))
                   .map((w) => (
                     <ThemedText key={w.text} type="small">
-                      {w.text}{zeigtUmschrift(sprache) && w.roman ? ` · ${w.roman}` : ''} — {w.german}
+                      {w.text}{showRoman && w.roman ? ` · ${w.roman}` : ''} — {w.german}
                     </ThemedText>
                   ))}
               </View>
@@ -397,11 +437,26 @@ function TextAnsicht({
 
 /**
  * Eine Verständnisfrage (Bedeutung oder „Wer sagt …?“). Die erste Antwort sperrt die Auswahl, zeigt Richtig/Falsch
- * und hebt die richtige Option hervor; erst dann erscheint „Weiter“. Nichts wird bewertet oder gespeichert.
- * `showRoman` blendet die Umschrift (nur Thai) ein.
+ * samt Übersetzung/Belegstelle und hebt die richtige Option hervor; erst dann erscheint „Weiter“.
+ * Nichts wird bewertet oder gespeichert. `showRoman` blendet die Lesehilfe (Thai/Chinesisch/Japanisch) ein.
  */
-function FrageAnsicht({ frage, weiter, showRoman }: { frage: VerstaendnisFrage; weiter: () => void; showRoman: boolean }) {
+function FrageAnsicht({
+  frage,
+  weiter,
+  turns,
+  hasReadingAid,
+  readingAidVisible,
+  showRoman,
+}: {
+  frage: VerstaendnisFrage;
+  weiter: () => void;
+  turns: ConversationTurn[];
+  hasReadingAid: boolean;
+  readingAidVisible: boolean;
+  showRoman: boolean;
+}) {
   const { t } = useLocale();
+  const colors = useTheme();
   const [gewaehlt, setGewaehlt] = useState<number | null>(null);
 
   // Sprecherfragen haben feste Optionen (Du/Gegenüber), Bedeutungsfragen bringen ihre Zeilen als Optionen mit.
@@ -410,11 +465,33 @@ function FrageAnsicht({ frage, weiter, showRoman }: { frage: VerstaendnisFrage; 
       ? [{ label: t('conversation.you') }, { label: t('conversation.partner') }]
       : frage.optionen.map((label) => ({ label }));
 
+  // Belegstelle und Übersetzung für die Auswertung nach der Antwort.
+  const richtigText = frage.art === 'sprecher' ? frage.frage : (frage.optionen[frage.correctIndex] ?? '');
+  const belegIndex = turns.findIndex((turn) => turn.thai === richtigText);
+  const belegTurn = belegIndex >= 0 ? turns[belegIndex] : undefined;
+  const falschText = frage.art === 'bedeutung' && gewaehlt !== null && gewaehlt !== frage.correctIndex
+    ? frage.optionen[gewaehlt]
+    : undefined;
+  const falschTurn = falschText ? turns.find((turn) => turn.thai === falschText) : undefined;
+
   return (
     <ThemedView type="backgroundElement" style={styles.card}>
-      <ThemedText type="smallBold">
-        {frage.art === 'bedeutung' ? t('texts.questionMeaning') : t('texts.questionSpeaker')}
-      </ThemedText>
+      <View style={styles.headerRow}>
+        <ThemedText type="smallBold">
+          {frage.art === 'bedeutung' ? t('texts.questionMeaning') : t('texts.questionSpeaker')}
+        </ThemedText>
+        {hasReadingAid ? (
+          <Pressable
+            onPress={() => void saveReadingAid(!readingAidVisible).catch(() => {})}
+            accessibilityRole="button"
+            accessibilityLabel={t(readingAidVisible ? 'readingAid.hide' : 'readingAid.show')}
+            style={({ pressed }) => [styles.tapTarget, pressed && styles.pressed]}>
+            <ThemedText type="small" style={{ color: colors.accent }}>
+              {t(readingAidVisible ? 'readingAid.hide' : 'readingAid.show')}
+            </ThemedText>
+          </Pressable>
+        ) : null}
+      </View>
       <ThemedText type="subtitle" maxFontSizeMultiplier={2}>
         {frage.frage}
       </ThemedText>
@@ -463,6 +540,28 @@ function FrageAnsicht({ frage, weiter, showRoman }: { frage: VerstaendnisFrage; 
           <ThemedText type="smallBold">
             {gewaehlt === frage.correctIndex ? t('sentence.correct') : t('drill.wrong')}
           </ThemedText>
+          {belegTurn ? (
+            <ThemedView type="backgroundSelected" style={styles.evidenceBox}>
+              <ThemedText type="small">
+                {`#${belegIndex + 1} · ${richtigText}`}
+              </ThemedText>
+              {showRoman && belegTurn.roman && belegTurn.roman !== richtigText ? (
+                <ThemedText type="small" themeColor="textSecondary">
+                  {belegTurn.roman}
+                </ThemedText>
+              ) : null}
+              {belegTurn.german ? (
+                <ThemedText type="small" themeColor="textSecondary">
+                  {belegTurn.german}
+                </ThemedText>
+              ) : null}
+              {falschTurn && falschTurn.german ? (
+                <ThemedText type="small" themeColor="textSecondary">
+                  {`${falschText} — ${falschTurn.german}`}
+                </ThemedText>
+              ) : null}
+            </ThemedView>
+          ) : null}
           <ThemedButton label={t('common.next')} onPress={weiter} />
         </>
       ) : null}
@@ -526,6 +625,11 @@ const styles = StyleSheet.create({
   wortKasten: {
     gap: Spacing.one,
     opacity: 0.9,
+  },
+  evidenceBox: {
+    borderRadius: Spacing.two,
+    padding: Spacing.two,
+    gap: 2,
   },
   options: {
     gap: Spacing.two,

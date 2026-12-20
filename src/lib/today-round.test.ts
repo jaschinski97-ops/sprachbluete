@@ -1,3 +1,6 @@
+import { activeVocabularyFor } from '@/data/active-vocabulary';
+import { createCardState } from './fsrs/fsrs';
+import { cardKey } from './fsrs/types';
 import { MemoryDataStore } from './storage';
 
 import {
@@ -10,7 +13,7 @@ import {
   type RoundPlanInput,
   type RoundSegment,
 } from './today-round';
-import { type ReviewDayLog } from './review-log';
+import { directionDrillKey, type ReviewDayLog } from './review-log';
 
 const T0 = Date.UTC(2026, 8, 13, 10); // Sonntag, lokal
 
@@ -119,6 +122,40 @@ describe('schwaecheAusLog — das Tagesprotokoll wird zu Bereichsquoten', () => 
     expect(schwaeche.hoeren).toEqual({ total: 20, correct: 13 });
     expect(schwaeche.diktat).toEqual({ total: 4, correct: 4 });
   });
+
+  it('nutzt byDirectionDrill für die Richtung und fällt nur ohne Feld auf byDrill zurück', () => {
+    const tage: ReviewDayLog[] = [
+      {
+        date: '2026-09-13',
+        total: 0,
+        byDirection: {},
+        byRating: {},
+        byDrill: {
+          tone: { total: 20, correct: 0 },
+          dictation: { total: 10, correct: 1 },
+        },
+        byDirectionDrill: {
+          [directionDrillKey('de_to_th', 'tone')]: { total: 5, correct: 4 },
+          [directionDrillKey('de_to_es', 'dictation')]: { total: 10, correct: 0 },
+        },
+      },
+      // Älterer Tag ohne byDirectionDrill → Fallback auf byDrill
+      {
+        date: '2026-09-12',
+        total: 0,
+        byDirection: {},
+        byRating: {},
+        byDrill: {
+          tone: { total: 3, correct: 1 },
+          dictation: { total: 4, correct: 2 },
+        },
+      },
+    ];
+    const schwaeche = schwaecheAusLog(tage, T0, 'de_to_th');
+    expect(schwaeche.hoeren).toEqual({ total: 8, correct: 5 });
+    // Für 2026-09-13 ist byDirectionDrill vorhanden: kein Fallback auf byDrill trotz fehlendem de_to_th|dictation.
+    expect(schwaeche.diktat).toEqual({ total: 4, correct: 2 });
+  });
 });
 
 describe('bereichVerfuegbar — Stoff je Sprache', () => {
@@ -140,13 +177,95 @@ describe('bereichVerfuegbar — Stoff je Sprache', () => {
 });
 
 describe('buildTodayRound — der Lauf über dem echten Bestand', () => {
-  it('plant mit den fälligen Karten der Richtung', async () => {
+  it('plant keine Karten, wenn nur neue (nie bewertete) Karten existieren', async () => {
     const store = new MemoryDataStore();
     await store.init();
     const { plan, due } = await buildTodayRound('de_to_th', store, T0);
-    expect(plan[0].kind).toBe('cards');
-    // Neue Karten sind sofort fällig — der Grundstock ist größer als die Deckelung.
-    expect(due.length).toBeGreaterThanOrEqual(plan[0].items);
-    expect(plan[0].items).toBeLessThanOrEqual(KARTEN_MAX);
+    expect(due).toEqual([]);
+    expect(plan.some((segment) => segment.kind === 'cards')).toBe(false);
+  });
+
+  it('zieht bei reviewDue = 1 nur diese eine Wiederholung und keine neuen Wörter', async () => {
+    const store = new MemoryDataStore();
+    await store.init();
+    const [erstes] = activeVocabularyFor('th');
+    const card = {
+      ...createCardState(erstes.id, 'de_to_th', T0 - 2 * 86_400_000),
+      state: 'review' as const,
+      difficulty: 5,
+      stability: 1,
+      due: T0 - 60_000,
+      lastReview: T0 - 2 * 86_400_000,
+      reps: 1,
+    };
+    await store.put('cards', cardKey(card.vocabId, card.direction), card);
+
+    const { plan, due } = await buildTodayRound('de_to_th', store, T0);
+    expect(due).toHaveLength(1);
+    expect(due[0].entry.id).toBe(erstes.id);
+    expect(due[0].card.state).toBe('review');
+    expect(plan[0]).toEqual({ kind: 'cards', items: 1 });
+  });
+
+  it('deckelt viele fällige Wiederholungen und behält den offenen Backlog in due', async () => {
+    const store = new MemoryDataStore();
+    await store.init();
+    const entries = activeVocabularyFor('th').slice(0, KARTEN_MAX + 3);
+    for (const entry of entries) {
+      const card = {
+        ...createCardState(entry.id, 'de_to_th', T0 - 2 * 86_400_000),
+        state: 'review' as const,
+        difficulty: 5,
+        stability: 1,
+        due: T0 - 60_000,
+        lastReview: T0 - 2 * 86_400_000,
+        reps: 1,
+      };
+      await store.put('cards', cardKey(card.vocabId, card.direction), card);
+    }
+
+    const { plan, due } = await buildTodayRound('de_to_th', store, T0);
+    expect(due).toHaveLength(KARTEN_MAX + 3);
+    expect(plan[0]).toEqual({ kind: 'cards', items: KARTEN_MAX });
+  });
+
+  it('übergibt die Richtung an schwaecheAusLog (fremde Richtung beeinflusst den Plan nicht)', async () => {
+    const basisStore = new MemoryDataStore();
+    await basisStore.init();
+    const basis = await buildTodayRound('de_to_th', basisStore, T0);
+
+    const fremdStore = new MemoryDataStore();
+    await fremdStore.init();
+    const d = new Date(T0);
+    const heute = `${d.getFullYear()}-${`${d.getMonth() + 1}`.padStart(2, '0')}-${`${d.getDate()}`.padStart(2, '0')}`;
+    await fremdStore.put<ReviewDayLog>('reviewLog', heute, {
+      date: heute,
+      total: 0,
+      byDirection: {},
+      byRating: {},
+      byDrill: { dictation: { total: 30, correct: 0 } },
+      byDirectionDrill: {
+        [directionDrillKey('de_to_es', 'dictation')]: { total: 30, correct: 0 },
+      },
+    });
+    const fremd = await buildTodayRound('de_to_th', fremdStore, T0);
+    expect(fremd.plan).toEqual(basis.plan);
+
+    const eigenStore = new MemoryDataStore();
+    await eigenStore.init();
+    await eigenStore.put<ReviewDayLog>('reviewLog', heute, {
+      date: heute,
+      total: 0,
+      byDirection: {},
+      byRating: {},
+      byDrill: { dictation: { total: 30, correct: 0 } },
+      byDirectionDrill: {
+        [directionDrillKey('de_to_th', 'dictation')]: { total: 30, correct: 0 },
+      },
+    });
+    const eigen = await buildTodayRound('de_to_th', eigenStore, T0);
+    expect(eigen.plan.find((s) => s.kind === 'diktat')!.items).toBeGreaterThan(
+      basis.plan.find((s) => s.kind === 'diktat')!.items
+    );
   });
 });

@@ -1,15 +1,19 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
+import { activeVocabularyFor } from '@/data/active-vocabulary';
 import type { ConversationSituation } from '@/lib/conversation/types';
 import { situationTranslation, spokenText } from '@/lib/conversation/types';
 import type { DrillId } from '@/lib/drills/types';
 import { targetLanguageOf, type PairDirection } from '@/lib/languages/types';
 import { useLocale } from '@/lib/i18n';
+import { stageForLevel } from '@/lib/learning-stages';
+import { poolWoerterDerSzene } from '@/lib/reading-texts';
+import { writingCandidates } from '@/lib/writing/prompt';
 import { DrillRunner } from './drill-runner';
 import { ThemedButton } from './themed-button';
 import { ThemedText } from './themed-text';
 import { ThemedView } from './themed-view';
 import { Spacing } from '@/constants/theme';
-import { zeigtUmschrift } from '@/lib/languages/definitions';
+import { ohneWortabstand, zeigtUmschrift } from '@/lib/languages/definitions';
 
 /**
  * Teach the rules that actually occur in this chapter, then practise the
@@ -22,7 +26,26 @@ export function ChapterGrammarRunner({ situation, direction, drill, onExit }: {
   const { t, uiLanguage } = useLocale();
   const [practising, setPractising] = useState(false);
   const translation = situationTranslation(situation, uiLanguage);
-  if (practising) return <DrillRunner drill={drill} direction={direction} language={targetLanguageOf(direction)} onExit={onExit} />;
+  const target = targetLanguageOf(direction);
+  const stage = stageForLevel(situation.level);
+  const onlyVocabIds = useMemo(() => {
+    if (situation.vocabIds?.length) return new Set(situation.vocabIds);
+    const candidates = writingCandidates(direction, activeVocabularyFor(target));
+    const words = poolWoerterDerSzene(situation, candidates, !ohneWortabstand(target));
+    return new Set(words.map((entry) => entry.id));
+  }, [situation, direction, target]);
+  if (practising) {
+    return (
+      <DrillRunner
+        drill={drill}
+        direction={direction}
+        language={target}
+        stage={stage}
+        onlyVocabIds={onlyVocabIds}
+        onExit={onExit}
+      />
+    );
+  }
   return <ThemedView type="backgroundElement" style={{ padding: Spacing.three, gap: Spacing.three, borderRadius: Spacing.three }}>
     <ThemedText type="small">{t('path.grammar')}</ThemedText>
     {translation.corrections.map((hint, index) => <ThemedView key={index}>

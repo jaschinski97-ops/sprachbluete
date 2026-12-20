@@ -2,6 +2,7 @@ import { readingOf, termWithArticle } from '@/data/vocab-helpers';
 import type { VocabEntry } from '@/data/vocab-types';
 
 import { seededRandom, shuffled } from './drills/random';
+import { retrievability } from './fsrs/fsrs';
 import type { FSRSCardState } from './fsrs/types';
 import { zeigtUmschrift } from './languages/definitions';
 import { targetLanguageOf, type PairDirection } from './languages/types';
@@ -38,23 +39,36 @@ export type TempoItem = {
   correctIndex: 0 | 1;
 };
 
+/** Mindest-Abrufwahrscheinlichkeit für „sichere" Wörter in der Tempo-Runde. */
+export const TEMPO_MIN_RETRIEVABILITY = 0.7;
+
 /** Die sicheren Wörter einer Richtung, je Bedeutung nur eines. */
 export function tempoWords(
   entries: readonly VocabEntry[],
   cards: readonly FSRSCardState[],
   passedChapterWords: ReadonlySet<string>,
-  direction: PairDirection
+  direction: PairDirection,
+  now: number = Date.now()
 ): TempoWord[] {
-  const sitzt = new Set(
+  const cardByVocabId = new Map(
     cards
-      .filter((card) => card.direction === direction && (card.state === 'review' || card.state === 'mastered'))
-      .map((card) => card.vocabId)
+      .filter((card) => card.direction === direction)
+      .map((card) => [card.vocabId, card])
   );
   const target = targetLanguageOf(direction);
   const seen = new Set<string>();
   return entries.flatMap((entry): TempoWord[] => {
     if (String(entry.language) !== target) return [];
-    if (!sitzt.has(entry.id) && !passedChapterWords.has(entry.id)) return [];
+    const card = cardByVocabId.get(entry.id);
+    const hasSafeCard =
+      card !== undefined &&
+      (card.state === 'review' || card.state === 'mastered') &&
+      retrievability(card, now) >= TEMPO_MIN_RETRIEVABILITY;
+    const isBlockedPassed =
+      card !== undefined &&
+      (card.state === 'learning' || (card.state !== 'new' && retrievability(card, now) < TEMPO_MIN_RETRIEVABILITY));
+    const hasSafePassed = passedChapterWords.has(entry.id) && !isBlockedPassed;
+    if (!hasSafeCard && !hasSafePassed) return [];
     const meaning = ankerwortFuer(entry, direction).trim();
     // Zwei Wörter mit derselben Bedeutung gäben zwei richtige Antworten.
     if (!meaning || seen.has(meaning)) return [];

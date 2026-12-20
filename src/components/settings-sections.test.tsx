@@ -3,7 +3,8 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 
 import { translate } from '@/lib/i18n';
 import { listLocalBackups, restoreLocalBackup, writeLocalBackup } from '@/lib/local-backup';
-import { BackupSection } from './settings-sections';
+import { getReadingAid, resetReadingAidForTests } from '@/lib/reading-aid';
+import { AppearanceSection, BackupSection } from './settings-sections';
 import { ThemedButton } from './themed-button';
 
 jest.mock('@/lib/local-backup', () => ({
@@ -101,6 +102,28 @@ describe('BackupSection (S-14, P-17)', () => {
     const json = JSON.stringify(renderer.toJSON());
     expect(json).not.toContain(translate('en', 'backup.autoEmpty'));
     expect(json).toContain(translate('en', 'settings.warningTitle'));
+    await act(async () => renderer.unmount());
+  });
+});
+
+describe('AppearanceSection Lesehilfe', () => {
+  afterEach(() => resetReadingAidForTests());
+
+  it('rendert den Lesehilfe-Umschalter und speichert Änderungen', async () => {
+    let renderer!: ReactTestRenderer;
+    await act(async () => {
+      renderer = create(<AppearanceSection />);
+    });
+    const toggle = renderer.root.find(
+      (node) => node.props.accessibilityRole === 'switch' && node.props.accessibilityLabel === translate('en', 'readingAid.title')
+    );
+    expect(toggle.props.accessibilityState).toEqual({ checked: true });
+    expect(JSON.stringify(renderer.toJSON())).toContain(translate('en', 'readingAid.summary'));
+    await act(async () => {
+      toggle.props.onPress();
+      await Promise.resolve();
+    });
+    expect(getReadingAid()).toBe(false);
     await act(async () => renderer.unmount());
   });
 });

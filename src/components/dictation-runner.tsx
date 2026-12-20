@@ -570,9 +570,11 @@ function Feedback({
           {task.meaning}
         </ThemedText>
       ) : null}
-      <ThemedText type="small" themeColor="textSecondary">
-        {task.roman}
-      </ThemedText>
+      {zeigtUmschrift(task.language) && task.roman && task.roman !== task.text ? (
+        <ThemedText type="small" themeColor="textSecondary">
+          {task.roman}
+        </ThemedText>
+      ) : null}
       <ThemedText type="small" themeColor="textSecondary">
         {task.focus}
       </ThemedText>

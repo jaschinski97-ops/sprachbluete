@@ -210,9 +210,17 @@ const MISTAKE_MESSAGE: Record<MistakeKind, TranslationKey> = {
   'article-missing': 'writing.mistakeArticleMissing',
   'article-wrong': 'writing.mistakeArticleWrong',
   'tone-mark': 'writing.mistakeToneMark',
-  accent: 'writing.mistakeAccent',
+  accent: 'writing.mistakeAccentGeneric',
   different: 'writing.mistakeDifferent',
 };
+
+function accentMessage(language: WritingLanguage): TranslationKey {
+  if (language === 'es') return 'writing.mistakeAccent';
+  if (language === 'fr') return 'writing.mistakeAccentFr';
+  if (language === 'pt') return 'writing.mistakeAccentPt';
+  if (language === 'it') return 'writing.mistakeAccentIt';
+  return 'writing.mistakeAccentGeneric';
+}
 
 /**
  * Welcher geschützte Unterschied liegt vor, wenn zwei Formen ohne Schutz
@@ -296,7 +304,14 @@ export function compareWriting(given: string, options: CompareOptions): WritingV
       exact: false,
       typo: false,
       mistake,
-      message: { key: mistake === 'case' ? caseMessage(input, protectedMatch, language) : MISTAKE_MESSAGE[mistake] },
+      message: {
+        key:
+          mistake === 'case'
+            ? caseMessage(input, protectedMatch, language)
+            : mistake === 'accent'
+              ? accentMessage(language)
+              : MISTAKE_MESSAGE[mistake],
+      },
       matched: protectedMatch,
       distance: editDistance(input, protectedMatch),
     };

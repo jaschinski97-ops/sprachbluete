@@ -119,7 +119,17 @@ test('wählt für Schritt 1 die Übung zur Regel der Szene (Nutzertest 17.10.202
   expect(chapterGrammarDrill(mit('Verwechslung von ไกล (glai) und ใกล้ (glâi)'), thai)).toBe('toneRule');
   // „Höflichkeitspartikel“ ist kein Artikel; die Erklärungen zählen nicht.
   expect(chapterGrammarDrill(mit('Vergessen der Höflichkeitspartikel (ครับ / ค่ะ)'), [...thai, 'article'])).toBe('polite');
-  expect(chapterGrammarDrill(mit('„Ich bin gestern einziehen“ statt „eingezogen“'), ['article', 'irregularPast'])).toBe('irregularPast');
+  expect(chapterGrammarDrill(mit('„Ich bin gestern einziehen“ statt „eingezogen“'), ['article', 'irregularPast'])).toBeUndefined();
+  expect(chapterGrammarDrill(mit('„Ich bin gestern einziehen“ statt „eingezogen“'), ['article', 'verbForms', 'irregularPast'])).toBe('verbForms');
+  expect(chapterGrammarDrill(mit('Perfekt mit „vergessen“'), ['article', 'verbForms', 'irregularPast'])).toBe('verbForms');
+  expect(chapterGrammarDrill(mit('Past Participle / dritte Form'), ['irregularPast', 'partizip'])).toBe('partizip');
+  expect(chapterGrammarDrill(mit('Unregelmäßige Verben in der Vergangenheit'), ['irregularPast', 'partizip'])).toBe('irregularPast');
+  expect(chapterGrammarDrill(mit('Präsens-Endungen (-ar, -er, -ir)'), ['serEstar', 'praesensEndung'])).toBe('praesensEndung');
+  expect(chapterGrammarDrill(mit('Teilungsartikel „du, de la“'), ['genre'])).toBe('genre');
+  expect(chapterGrammarDrill(mit('Das Genus wie im Deutschen raten'), ['genero'])).toBe('genero');
+  expect(chapterGrammarDrill(mit('Possessiv mit Artikel'), ['articolo'])).toBe('articolo');
+  expect(chapterGrammarDrill(mit('Zählwort zwischen Zahl und Nomen'), ['liangci'])).toBe('liangci');
+  expect(chapterGrammarDrill(mit('Bananen mit «本» zählen'), ['josushi'])).toBe('josushi');
   expect(chapterGrammarDrill(mit('Falscher Artikel oder Kasus bei „zwei Kilo Äpfel“'), ['article', 'irregularPast'])).toBe('article');
   // Nicht verfügbare Übungen werden übersprungen; ohne Treffer entscheidet der Aufrufer.
   expect(chapterGrammarDrill(mit('Satzstellung bei Mengenangaben'), ['article'])).toBeUndefined();

@@ -61,6 +61,12 @@ describe('vergleicheProduktion — Toleranzen', () => {
     expect(vergleicheProduktion('ni hao', 'nǐhǎo', 'zh').bewertung).toBe('accent');
     expect(vergleicheProduktion('ko hi', 'kōhī', 'ja').bewertung).toBe('accent');
   });
+
+  it('wertet fehlende Wortabstände in Latein-Sprachen auch im weichen Vergleich als wrong', () => {
+    expect(vergleicheProduktion('ichhabe', 'ich habe', 'de').bewertung).toBe('wrong');
+    expect(vergleicheProduktion('cafeaulait', 'café au lait', 'fr').bewertung).toBe('wrong');
+    expect(vergleicheProduktion('buenosdias', 'buenos días', 'es').bewertung).toBe('wrong');
+  });
 });
 
 describe('zielSprache — welche Seite produziert wird', () => {

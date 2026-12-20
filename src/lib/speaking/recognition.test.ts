@@ -177,4 +177,38 @@ describe('geraeteNaht Serialisierung (I-4)', () => {
     emit('end');
     expect(await second).toEqual(['Hallo']);
   });
+
+  it('prueft bereitschaft vor requestPermissionsAsync (kein Prompt bei fehlender Sprache)', async () => {
+    mockGetSupportedLocales.mockResolvedValueOnce({
+      locales: ['de-DE'],
+      installedLocales: [],
+    });
+    const onFehler = jest.fn();
+
+    const naht = spracherkennung();
+    const ergebnis = await naht.erkennen!({ language: 'de-DE', onFehler });
+
+    expect(ergebnis).toBeNull();
+    expect(onFehler).toHaveBeenCalledWith('sprache-fehlt');
+    expect(mockGetSupportedLocales).toHaveBeenCalledTimes(1);
+    expect(mockRequestPermissions).not.toHaveBeenCalled();
+    expect(mockStart).not.toHaveBeenCalled();
+  });
+
+  it('fragt Berechtigung erst nach positiver Bereitschaftspruefung an', async () => {
+    mockStart.mockImplementationOnce(() => {
+      emit('result', { isFinal: true, results: [{ transcript: 'Hallo' }] });
+      emit('end');
+    });
+
+    const naht = spracherkennung();
+    const ergebnis = await naht.erkennen!({ language: 'de-DE', hinweise: ['Hallo'] });
+
+    expect(ergebnis).toBe('Hallo');
+    expect(mockGetSupportedLocales).toHaveBeenCalledTimes(1);
+    expect(mockRequestPermissions).toHaveBeenCalledTimes(1);
+    expect(mockGetSupportedLocales.mock.invocationCallOrder[0]).toBeLessThan(
+      mockRequestPermissions.mock.invocationCallOrder[0]
+    );
+  });
 });

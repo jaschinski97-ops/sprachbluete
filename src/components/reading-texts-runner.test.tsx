@@ -1,9 +1,11 @@
 import type { ReactElement } from 'react';
+import { Text } from 'react-native';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 
 import { ReadingTextsRunner } from './reading-texts-runner';
 import { type ConversationSituation } from '@/lib/conversation/types';
 import { dictionaries, type TranslationKey } from '@/lib/i18n';
+import { resetReadingAidForTests } from '@/lib/reading-aid';
 import { VOCABULARY_TH } from '@/test-fixtures/legacy-vocabulary';
 // Diese UI-Tests wählen Deutsch ausdrücklich; der Produkt-Default bleibt Englisch.
 jest.mock('@/lib/i18n', () => {
@@ -185,6 +187,72 @@ describe('ReadingTextsRunner — der ganze Weg', () => {
       expect(node.props.themeColor).toBe('accentText');
     }
     await act(async () => renderer.unmount());
+  });
+
+  it('shows evidence line and translation after answering a comprehension question', async () => {
+    const renderer = await rendere(<ReadingTextsRunner direction="de_to_th" onExit={() => {}} />);
+    const sceneButton = renderer.root.findAll((n) => n.props.accessibilityRole === 'button')
+      .find((n) => JSON.stringify(n.props.accessibilityLabel ?? '').includes('Leseszene'))!;
+    await act(async () => sceneButton.props.onPress());
+    const startQuestions = renderer.root.findAll((n) => n.props.accessibilityRole === 'button')
+      .find((n) => n.findAll((child) => child.props.children === d('texts.questionsTitle')).length > 0)!;
+    await act(async () => startQuestions.props.onPress());
+    const firstOption = renderer.root.findAll((n) => n.props.accessibilityRole === 'button' &&
+      n.props.disabled === false && n.props.onPress &&
+      n.findAll((child) => child.props.type === 'small').length > 0)[0];
+    await act(async () => firstOption.props.onPress());
+    const text = textVon(renderer);
+    expect(text).toMatch(/#[1-4] · /);
+    expect(text).toMatch(/Hallo!|Hallo, ich mag Kaffee\.|Das Essen ist gut\.|Danke\./);
+    await act(async () => renderer.unmount());
+  });
+
+  it('toggles reading aid visibility for non-Latin texts via useReadingAid', async () => {
+    resetReadingAidForTests();
+    try {
+      const renderer = await rendere(<ReadingTextsRunner direction="de_to_th" onExit={() => {}} />);
+      const sceneButton = renderer.root.findAll((n) => n.props.accessibilityRole === 'button')
+        .find((n) => JSON.stringify(n.props.accessibilityLabel ?? '').includes('Leseszene'))!;
+      await act(async () => sceneButton.props.onPress());
+      expect(textVon(renderer)).toContain('sà-wàt-dii kráp');
+      const hideBtn = renderer.root.findAll((n) => n.props.accessibilityRole === 'button' && n.props.accessibilityLabel === d('readingAid.hide'))[0];
+      expect(hideBtn).toBeTruthy();
+      await act(async () => hideBtn.props.onPress());
+      expect(textVon(renderer)).not.toContain('sà-wàt-dii kráp');
+      const showBtn = renderer.root.findAll((n) => n.props.accessibilityRole === 'button' && n.props.accessibilityLabel === d('readingAid.show'))[0];
+      expect(showBtn).toBeTruthy();
+      await act(async () => showBtn.props.onPress());
+      expect(textVon(renderer)).toContain('sà-wàt-dii kráp');
+      await act(async () => renderer.unmount());
+    } finally {
+      resetReadingAidForTests();
+    }
+  });
+
+  it('hides duplicate back button for chapter texts when showBack is false and labels free list switch as otherScene', async () => {
+    const chapterRenderer = await rendere(
+      <ReadingTextsRunner direction="de_to_th" situationId="lese-szene" showBack={false} onExit={() => {}} />
+    );
+    expect(
+      chapterRenderer.root.findAll((n) => n.props.accessibilityRole === 'button' && n.props.accessibilityLabel === d('common.back'))
+    ).toHaveLength(0);
+    await act(async () => chapterRenderer.unmount());
+
+    const listRenderer = await rendere(
+      <ReadingTextsRunner direction="de_to_th" showBack={false} onExit={() => {}} />
+    );
+    expect(
+      listRenderer.root.findAll((n) => n.props.accessibilityRole === 'button' && n.props.accessibilityLabel === d('drill.exit'))
+    ).toHaveLength(0);
+    const sceneButton = listRenderer.root.findAll((n) => n.props.accessibilityRole === 'button')
+      .find((n) => JSON.stringify(n.props.accessibilityLabel ?? '').includes('Leseszene'))!;
+    await act(async () => sceneButton.props.onPress());
+    expect(
+      listRenderer.root
+        .findAllByType(Text)
+        .filter((n) => n.props.children === d('roleplay.otherScene'))
+    ).toHaveLength(1);
+    await act(async () => listRenderer.unmount());
   });
 
 });

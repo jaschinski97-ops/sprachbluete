@@ -113,11 +113,12 @@ export function reviewCard(
 
     if (rating === 1) {
       // Lapse: Stabilität bricht ein statt zu wachsen.
-      stability =
+      const lapseStability =
         W[11] *
         Math.pow(difficulty, -W[12]) *
         (Math.pow(card.stability! + 1, W[13]) - 1) *
         Math.exp(W[14] * (1 - R));
+      stability = Math.min(lapseStability, card.stability!);
     } else {
       const hardPenalty = rating === 2 ? W[15] : 1;
       const easyBonus = rating === 4 ? W[16] : 1;

@@ -6,6 +6,7 @@ import { buildReviewQueue, ensureCardStates } from '../review-session';
 import { seedVocabulary } from '../repository';
 import { MemoryDataStore } from '../storage';
 
+import { learningLanguage } from '../languages/definitions';
 import { compareWriting, typoTolerance } from './compare';
 import { buildWritingPrompt, canBuildWritingPrompt, writingCandidates } from './prompt';
 
@@ -158,5 +159,19 @@ describe('Was beim Vergleich geschützt bleibt', () => {
     expect(compareWriting('españa', { language: 'es', targets: ['España'] }).mistake).toBe('case');
     expect(compareWriting('mEdico', { language: 'es', targets: ['medico'] }).mistake).toBe('case');
     expect(compareWriting('paris', { language: 'fr', targets: ['Paris'] }).mistake).toBe('case');
+  });
+
+  it('liefert sprachspezifische Akzent-Beispiele für es, fr, pt und it', () => {
+    expect(compareWriting('medico', { language: 'es', targets: ['médico'] }).message?.key).toBe('writing.mistakeAccent');
+    expect(compareWriting('ou', { language: 'fr', targets: ['où'] }).message?.key).toBe('writing.mistakeAccentFr');
+    expect(compareWriting('avo', { language: 'pt', targets: ['avó'] }).message?.key).toBe('writing.mistakeAccentPt');
+    expect(compareWriting('e', { language: 'it', targets: ['è'] }).message?.key).toBe('writing.mistakeAccentIt');
+  });
+
+  it('nutzt für Japanisch nearMiss "different" statt "case" (bei echtem Latein-Case bleibt "case")', () => {
+    expect(learningLanguage('ja').nearMiss).toBe('different');
+    expect(compareWriting('か', { language: 'ja', targets: ['が'] }).mistake).toBe('different');
+    expect(compareWriting('cafe', { language: 'ja', targets: ['café'] }).mistake).toBe('different');
+    expect(compareWriting('tシャツ', { language: 'ja', targets: ['Tシャツ'] }).mistake).toBe('case');
   });
 });

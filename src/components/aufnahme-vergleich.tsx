@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { type LayoutChangeEvent, Pressable, StyleSheet, View } from 'react-native';
+import { type LayoutChangeEvent, Platform, Pressable, StyleSheet, View } from 'react-native';
 import Svg, { Line, Path, Rect, Text as SvgText } from 'react-native-svg';
 
 import { ThemedButton } from '@/components/themed-button';
@@ -288,7 +288,14 @@ export function AufnahmeVergleich({
           {sichtbareWoerter.art === 'nichts' && <ThemedText type="small">{t('vergleich.woerterNichts')}</ThemedText>}
           {sichtbareWoerter.art === 'sprache' && (
             <>
-              <ThemedText type="small">{t('vergleich.spracheFehlt', { language: languageName(sprache) })}</ThemedText>
+              <ThemedText type="small">
+                {t(
+                  Platform.OS === 'ios' && sichtbareWoerter.bereitschaft === 'nicht-verfuegbar'
+                    ? 'recognition.iosOfflineExplain'
+                    : 'vergleich.spracheFehlt',
+                  { language: languageName(sprache) }
+                )}
+              </ThemedText>
               {sichtbareWoerter.bereitschaft === 'laden-moeglich' &&
                 (sichtbareWoerter.laedt ? (
                   <ThemedText type="small" themeColor="textSecondary">{t('vergleich.spracheLaedt')}</ThemedText>

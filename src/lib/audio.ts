@@ -169,7 +169,10 @@ const defaultBackend: PronunciationBackend = {
         // Fall bliebe der Player bis zum naechsten Stopp als aktiv belegt.
         if (status.didJustFinish || status.error !== null) releaseAssetPlayback(playback);
       });
-      player.play();
+      const playResult = player.play() as unknown;
+      if (playResult && typeof (playResult as Promise<unknown>).catch === 'function') {
+        void (playResult as Promise<unknown>).catch(() => releaseAssetPlayback(playback));
+      }
     } catch (error) {
       // Weder Listener noch play() duerfen einen halb angelegten Player als
       // "aktiv" hinterlassen — der naechste Stopp wuerde ihn sonst trotzdem

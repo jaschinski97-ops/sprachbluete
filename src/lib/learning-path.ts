@@ -83,11 +83,20 @@ export function chaptersForDirection(
  */
 const REGEL_UEBUNGEN: readonly (readonly [RegExp, DrillId])[] = [
   [/Zählw|Klassifikator|Mengen/i, 'zaehlerwort'],
+  [/Zählw|Klassifikator|Mengen|量词/i, 'liangci'],
+  [/Zählw|Klassifikator|Mengen|助数詞|助数词|«[一二三四五六七八九十]*[つ本枚冊杯人匹台個]».*zählen/i, 'josushi'],
   [/ไกล|ใกล้|\bTon\b|Töne|Tonzeichen/i, 'toneRule'],
-  [/Partizip|Perfekt|Präteritum|Vergangenheit|eingezogen/i, 'irregularPast'],
+  [/Perfekt|Präteritum|eingezogen|Partizip\s*II|Hilfsverb/i, 'verbForms'],
+  [/Past Participle|dritte Form|Partizip/i, 'partizip'],
+  [/Partizip|Vergangenheit/i, 'verbForms'],
+  [/Vergangenheit|unregelmäßig|irregular|past tense|zweite Form/i, 'irregularPast'],
   [/\bser\b|\bestar\b/i, 'serEstar'],
+  [/Präsens|Konjugat|(?:-ar|-er|-ir)\b|Verbendung|Gegenwart/i, 'praesensEndung'],
   // \b: „Höflichkeitspartikel“ enthält „artikel“.
   [/\bArtikel|Kasus|Akkusativ|Dativ/i, 'article'],
+  [/\bArtikel|Teilungsartikel|\bGenus|\bGeschlecht|\bgenre\b|\bmaskulin|\bfeminin|männlich|weiblich|\bun\b.*\bune\b/i, 'genre'],
+  [/\bArtikel|\bGenus|\bGeschlecht|\bg[êe]nero\b|männlich|weiblich|\bmaskulin|\bfeminin|\bum\b.*\buma\b/i, 'genero'],
+  [/\bArtikel|\barticolo\b|\bGenus|\bGeschlecht|männlich|weiblich|\bmaskulin|\bfeminin|\buno\b|\bun’|\bun'/i, 'articolo'],
   [/Partikel|ครับ|ค่ะ/i, 'polite'],
 ];
 

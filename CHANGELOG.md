@@ -1,5 +1,42 @@
 # Changelog
 
+## 20.12.2026 (Lernführung, Feedback, Lesehilfe-Schalter und FSRS-Lapse-Deckel)
+
+- **Paket (a) — Lernführung, Heutige Runde & Texte:**
+  - `src/app/index.tsx`: Sprachwähler schließt nach `chooseGoal` auch während kurzem `profile.review === null`; nach Abschluss aller Kapitel führt der Hauptknopf auf `mode=heute` statt `mode=path`.
+  - `src/app/review.tsx` & `src/lib/chapter-flow.ts`: `kapitelCheck` wird nicht mehr beim Öffnen, Abbruch oder Durchfallen abgehakt, sondern erst bei bestandenem Check (`first`/`recheck`); `nextOpenStep` hält den Check bei `!finished` offen (auch für Altbestände); `CardSession.onWrite` behält `chapter: practiceChapter`.
+  - `src/app/progress.tsx`: Sprachübergreifende Kennzahlen (Serie/Verlauf) mit `progress.allLanguagesNote` gekennzeichnet.
+  - `src/lib/learning-path.ts`: `REGEL_UEBUNGEN` um `liangci`, `josushi`, `partizip`, `praesensEndung`, `genre`, `genero`, `articolo` ergänzt; deutsches Perfekt/Partizip II auf `verbForms` vor `irregularPast` abgebildet.
+  - `src/lib/today-round.ts` & `src/components/today-round-runner.tsx`: `buildTodayRound` zieht nur echte `reviewDue`-Karten (`state !== 'new'`, 0 stille neue Karten); `schwaecheAusLog` nutzt `byDirectionDrill` je Richtung; `KartenSegment` reiht mit `1` bewertete Karten einmalig am Segmentende wieder ein; Rundenende zeigt `round.summaryResult` sowie offenen Backlog (`round.backlogRemaining` + `round.backlogContinue`). `src/lib/learning-stage-pools.test.ts` auf das neue Soll-Verhalten angepasst.
+  - `src/lib/speaking/recognition.ts` & `src/components/aufnahme-vergleich.tsx`: `bereitschaft(language)` wird vor `requestPermissionsAsync()` geprüft; auf iOS zeigt fehlende Offline-Sprache `recognition.iosOfflineExplain`.
+  - `src/lib/i18n/dictionaries/*.ts` (12/12): `intro.{welcomeBody,pathBody,shortBody}` an die echten UI-Beschriftungen angeglichen; 15 neue Keys (`round.*`, `recognition.iosOfflineExplain`, `progress.allLanguagesNote`, `writing.mistakeAccent{Generic,Fr,Pt,It}`, `chapterCheck.{yourAnswer,recheckFocus}`, `readingAid.{title,summary,show,hide}`) mit vollständiger Platzhalter-Parität ergänzt.
+- **Paket (b) — Feedback, Lesehilfe-Schalter, Lernlogik & Tests:**
+  - `src/lib/reading-aid.ts`, `src/app/_layout.tsx`, `src/components/settings-sections.tsx`: Globaler Lesehilfe-Schalter (`meta`-Key `'reading-aid'`, Default `true`) beim Start geladen und in den Einstellungen (`AppearanceSection`) sowie direkt in `flashcard.tsx`, `term-word.tsx`, `reading-texts-runner.tsx` und `chapter-check-runner.tsx` für `zeigtUmschrift`-Sprachen (`th`/`zh`/`ja`) eingebunden.
+  - `src/components/term-word.tsx` & `src/components/flashcard.tsx`: Japanisch rendert Kana und Romaji vertikal in zwei Zeilen (`readingOf` unverändert).
+  - `src/lib/tempo-round.ts`: Optionales `now` ergänzt; nur wirklich sichere Wörter (`retrievability >= 0.7`, keine `learning`- oder schwachen `passedChapterWords`).
+  - `src/lib/chapter-check.ts` & `src/components/chapter-check-runner.tsx`: Die 2 freien Schreibfragen melden an FSRS (`3` richtig / `1` falsch, nie `4`; MC/Sätze getrennt); Fehlerliste zeigt Lösung inkl. optionaler Umschrift und `chapterCheck.yourAnswer`; durchgefallener Nachtest hebt Wörter unter `chapterCheck.recheckFocus` hervor.
+  - `src/components/chapter-grammar-runner.tsx` & `src/components/drill-runner.tsx`: `stage` und `onlyVocabIds` mit Kaskaden-Fallback (`onlyVocabIds + stage` → `stage` → ungefiltert bei `< 4` Fragen) durchgereicht.
+  - `src/lib/writing/compare.ts`, `src/components/writing-runner.tsx`, `src/lib/languages/definitions.ts`, `src/lib/reading-texts.ts`, `src/lib/production/production.test.ts`: Sprachspezifische Akzent-Beispiele (`es`/`fr`/`pt`/`it`/generic) und Akzent-Hinweis auch für `fr`/`pt`/`it`; `ja.nearMiss = 'different'`; `Intl.Segmenter(sprache)` je Sprache statt hart `'th'`; Regressionstest bestätigt, dass `production/compare.ts` `ohneAbstand` auf `ohneWortabstand(language)` begrenzt.
+  - `src/components/{word-list,dictation,production,roleplay,reading-texts}-runner.tsx`: `verdict.message` + richtiger Artikel und semantische Farben (`theme.success`/`theme.error`) in Wortliste/Schreiben; `task.roman`-Guard im Diktat; `LanguagePalette` + iOS-Offline-Hinweis in Produktion und Rollenspiel (Produktion zusätzlich eigene Eingabe + Diff); Belegzeile und Übersetzung nach Lesetext-Antwort.
+  - Expo-Router-Fix: `src/app/index.test.tsx` nach `src/components/dashboard-screen.test.tsx` verschoben und gelöscht, inkl. Guard-Test gegen `*.test.*` / `*.spec.*` unter `src/app/`.
+- **Live-RSI-Nachbesserungen (20.12.2026):**
+  - Web-Audio & Medien: `npm run web:content` ausgeführt (`40.654` Dateien nach `public/content/` gespiegelt), `package.json`-Script `web` um `npm run web:content` erweitert; `src/lib/audio.ts` fängt asynchrone `player.play()`-Rejections ab.
+  - `src/components/today-round-runner.tsx`: `LanguagePalette`-Umschalter, farbiger Wort-/Zeichen-Diff, `score.message` und `useReadingAid()` im `DiktatSegment` ergänzt (`useReadingAid()` auch in `SatzSegment`/`ShadowingSegment`).
+  - `src/components/production-runner.tsx` & `src/components/roleplay-runner.tsx`: Doppelte `subtitle`-Musterlösung bei Diff/Akzent-Hinweis entfernt; `Gut / Schwer / Nochmal` als AA-gestylte Farb-Pills; `showBack`-Prop verhindert doppelte `Zurück`-Knöpfe in `review.tsx`.
+  - UI-Politur & Sprach-Sync: `← Heute` einzeilig (`src/app/review.tsx`); `showBack={false}` / `Andere Szene` in `src/components/reading-texts-runner.tsx`; deckende Fläche für `LearningStagePicker`; dezente Kanten für inaktive Chips in `settings-sections.tsx`; sanftere Zweigenden in `sakura-scenes.tsx`; Sprachwechsel in `Lernen` synchronisiert über `subscribeProfile` + `setReviewSpot` sofort auf `Heute` (`src/lib/profile.ts`, `src/hooks/use-learner-language.ts`, `src/app/index.tsx`).
+  - Wortlisten-Disambiguierung (`src/lib/word-list.ts`, `src/components/word-list-runner.tsx`): Bei identischer Bedeutung innerhalb einer 20er-Liste (z. B. `elle` und `ils` → „sie“) werden unterschiedliche Beispielsätze/Hinweise als `meaningHint` eingeblendet.
+- **Geschützter Bereich (mit ausdrücklicher Nutzerfreigabe, Schutzstand aktualisiert):**
+  - `src/lib/fsrs/fsrs.ts` (`+2/-1` Zeilen, einzige geänderte geschützte Datei): Lapse-Deckel `stability = Math.min(lapseStability, card.stability!)` bei `rating === 1` inkl. Regressionstest in `src/lib/fsrs/fsrs.test.ts` (`S = 0.4, t = 14 d` steigt nicht mehr). `scripts/schutz-stand.json` ausschließlich für `src/lib/fsrs/fsrs.ts` aktualisiert.
+- **Verifikation:**
+  - `node scripts/schutz.cjs pruefe` (vor Freigabe): nur `src/lib/fsrs/fsrs.ts` abweichend; nach `node scripts/schutz.cjs freigeben src/lib/fsrs/fsrs.ts`: Exit 0 (43/43 geschützte Dateien unverändert).
+  - `npx tsc --noEmit`: Exit 0 (0 Fehler).
+  - `npm run lint`: Exit 0 (0 Errors, 159 Warnings).
+  - `node scripts/patch-expo-speech-recognition.cjs --check`: Exit 0 (2 Dateien OK).
+  - `npm run content:tone-tool`: Exit 0.
+  - `npm run content:integrity`: Exit 0 (`entries: 58637`, `missing: { audio: 3578, images: 0 }`, `errors: []`).
+  - `$env:NODE_OPTIONS="--max-old-space-size=6144"; npx jest --maxWorkers=4`: Exit 0 (172/172 Suites, 2170/2170 Tests).
+  - `npm run test:scripts`: Exit 0 (167 pass, 0 fail, 1 skipped; `scripts/schutz.test.cjs` 2/2 pass).
+
 ## 20.12.2026 (Großes Bug-Audit: ungeschützte und geschützte Bereiche behoben)
 
 - **Ungeschützte Bereiche:**

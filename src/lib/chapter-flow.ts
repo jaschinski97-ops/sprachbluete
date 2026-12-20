@@ -78,9 +78,20 @@ export function chapterPhases(steps: readonly ChapterStep[]): ChapterPhase[] {
   }).filter((phase) => phase.steps.length > 0);
 }
 
-/** Der erste noch nicht geöffnete Schritt; `steps.length`, wenn alle geöffnet sind. */
-export function nextOpenStep(steps: readonly ChapterStep[], practised: readonly string[]): number {
-  const index = steps.findIndex(([mode]) => !practised.includes(mode));
+/**
+ * Der erste noch nicht erledigte Schritt; `steps.length`, wenn alle erledigt
+ * sind. `kapitelCheck` gilt erst bei bestandenem/abgeschlossenem Kapitel als
+ * erledigt, damit ein früherer bloßer Aufruf ihn nie aus der Führung verliert.
+ */
+export function nextOpenStep(
+  steps: readonly ChapterStep[],
+  practised: readonly string[],
+  finished = false
+): number {
+  const index = steps.findIndex(([mode]) => {
+    if (mode === 'kapitelCheck' && !finished) return true;
+    return !practised.includes(mode);
+  });
   return index === -1 ? steps.length : index;
 }
 
@@ -126,7 +137,7 @@ export function nextStepFor(
   if (!chapterId) return null;
   const chapter = chapters.find((item) => item.id === chapterId) ?? null;
   const steps: readonly ChapterStep[] = chapter ? chapterSteps(direction, chapter) : foundationSteps(direction);
-  const stepIndex = nextOpenStep(steps, practised[chapterId] ?? []);
+  const stepIndex = nextOpenStep(steps, practised[chapterId] ?? [], finished.includes(chapterId));
   const chapterStage = chapter ? stageForLevel(chapter.situation.level) : 'beginner';
   const sameStage = chapters.filter((item) => stageForLevel(item.situation.level) === chapterStage);
   return {

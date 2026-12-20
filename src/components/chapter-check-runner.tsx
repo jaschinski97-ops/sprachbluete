@@ -11,22 +11,28 @@ import { activeVocabularyFor } from '@/data/active-vocabulary';
 import { Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { playPronunciationWithStatus, stopPronunciation } from '@/lib/audio';
-import { buildChapterCheck, CHECK_PASS, checkPassed, type CheckQuestion } from '@/lib/chapter-check';
+import { buildChapterCheck, CHECK_PASS, checkPassed, writeQuestionSolution, type CheckQuestion } from '@/lib/chapter-check';
 import { daysUntilRecheck, type CheckKind, type CheckRecord } from '@/lib/chapter-recheck';
+import { createCardState } from '@/lib/fsrs/fsrs';
+import type { Rating } from '@/lib/fsrs/types';
 import { useLocale } from '@/lib/i18n';
+import { zeigtUmschrift } from '@/lib/languages/definitions';
 import { targetLanguageOf, type PairDirection } from '@/lib/languages/types';
 import type { LearningChapter } from '@/lib/learning-path';
+import { saveReadingAid, useReadingAid } from '@/lib/reading-aid';
+import { rateCard } from '@/lib/repository';
 import { recordWordPractice } from '@/lib/word-practice';
 import { compareWriting, type WritingVerdict } from '@/lib/writing/compare';
 
-type Answer = { question: CheckQuestion; correct: boolean };
+type Answer = { question: CheckQuestion; correct: boolean; userAnswer: string };
 
 /**
  * Der Kapitel-Check (08.11.2026, `lib/chapter-check.ts`): Wörter und Sätze
  * des Kapitels, zwei Wörter selbst geschrieben. Beim ersten Mal heißt
  * bestanden abgeschlossen; danach kommt er als Nachtest wieder
  * (`lib/chapter-recheck.ts`), dazwischen ist er ein Übungsdurchgang ohne
- * Folgen. Wortantworten gehen ins Übungsgedächtnis (Auswahl), nie in die Karten.
+ * Folgen. Die beiden freien Schreibfragen melden an FSRS (falsch = 1,
+ * richtig = 3, nie 4); Auswahl- und Satzfragen berühren FSRS nicht.
  */
 export function ChapterCheckRunner({
   chapter,
@@ -81,6 +87,8 @@ export function ChapterCheckRunner({
     };
   }, []);
   const target = targetLanguageOf(direction);
+  const readingAid = useReadingAid();
+  const hasReadingAid = zeigtUmschrift(target);
   const questions = useMemo(
     () => buildChapterCheck(chapter, direction, uiLanguage, seed, activeVocabularyFor(target)),
     [chapter, direction, uiLanguage, seed, target]
@@ -116,8 +124,8 @@ export function ChapterCheckRunner({
     });
   }, [onResult]);
 
-  const remember = (entry: CheckQuestion, right: boolean) => {
-    answersRef.current = [...answersRef.current, { question: entry, correct: right }];
+  const remember = (entry: CheckQuestion, right: boolean, userAnswer: string) => {
+    answersRef.current = [...answersRef.current, { question: entry, correct: right, userAnswer }];
     setAnswers(answersRef.current);
     if (entry.vocabId) void recordWordPractice(entry.vocabId, right).catch(() => {});
   };
@@ -125,14 +133,19 @@ export function ChapterCheckRunner({
     if (!question || answered || answeredRef.current === question.id) return;
     answeredRef.current = question.id;
     setChosen(optionIndex);
-    remember(question, optionIndex === question.correctIndex);
+    remember(question, optionIndex === question.correctIndex, question.options[optionIndex] ?? '');
   };
   const submit = () => {
     if (!question?.writing || answered || answeredRef.current === question.id) return;
     answeredRef.current = question.id;
     const result = compareWriting(draft, { language: question.writing.language, targets: question.writing.targets });
+    const typed = draft.trim() || '—';
     setVerdict(result);
-    remember(question, result.correct);
+    remember(question, result.correct, typed);
+    if (question.kind === 'write' && question.vocabId) {
+      const rating: Rating = result.correct ? 3 : 1;
+      void rateCard(createCardState(question.vocabId, direction), rating).catch(() => {});
+    }
   };
   const next = () => {
     if (!question || advancedRef.current === question.id) return;
@@ -174,6 +187,29 @@ export function ChapterCheckRunner({
     </ThemedText>
   ) : null;
 
+  const readingAidToggle = hasReadingAid ? (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={t(readingAid ? 'readingAid.hide' : 'readingAid.show')}
+      accessibilityState={{ checked: readingAid }}
+      onPress={() => { void saveReadingAid(!readingAid).catch(() => {}); }}
+      style={({ pressed }) => [styles.aidToggle, pressed && styles.pressed]}>
+      <Ionicons name={readingAid ? 'eye-off-outline' : 'eye-outline'} size={16} color={theme.textSecondary} />
+      <ThemedText type="small" themeColor="textSecondary">
+        {t(readingAid ? 'readingAid.hide' : 'readingAid.show')}
+      </ThemedText>
+    </Pressable>
+  ) : null;
+
+  const formatPrompt = (missed: CheckQuestion) =>
+    !missed.writing && readingAid && missed.roman && missed.roman !== missed.prompt
+      ? `${missed.prompt} (${missed.roman})`
+      : missed.prompt;
+  const formatSolution = (missed: CheckQuestion) =>
+    missed.writing
+      ? writeQuestionSolution(missed, readingAid)
+      : missed.options[missed.correctIndex];
+
   if (questions.length === 0) {
     return (
       <ThemedView type="backgroundElement" style={styles.card}>
@@ -205,6 +241,7 @@ export function ChapterCheckRunner({
 
   if (over) {
     const wrong = answers.filter((entry) => !entry.correct);
+    const recheckFailed = runKind === 'recheck' && !passed;
     const message = runKind === 'practice'
       ? t('chapterCheck.practiceDone')
       : runKind === 'recheck'
@@ -224,6 +261,7 @@ export function ChapterCheckRunner({
         </View>
         <ThemedText type="small">{message}</ThemedText>
         {nextRecheckLine(runKind === 'practice' ? record : savedRecord)}
+        {readingAidToggle}
         {saved === 'failed' ? (
           <View style={styles.mistakes}>
             <ThemedText type="small" themeColor="error">{t('chapterCheck.saveFailed')}</ThemedText>
@@ -231,12 +269,21 @@ export function ChapterCheckRunner({
           </View>
         ) : null}
         {wrong.length > 0 ? (
-          <View style={styles.mistakes}>
-            <ThemedText type="small" themeColor="textSecondary">{t('drill.mistakesTitle')}</ThemedText>
-            {wrong.map(({ question: missed }) => (
-              <ThemedText key={missed.id} type="small">
-                {missed.prompt} — {missed.writing ? missed.writing.solution : missed.options[missed.correctIndex]}
-              </ThemedText>
+          <View style={[styles.mistakes, recheckFailed && [styles.recheckFocus, { borderLeftColor: theme.error }]]}>
+            <ThemedText
+              type={recheckFailed ? 'smallBold' : 'small'}
+              themeColor={recheckFailed ? 'error' : 'textSecondary'}>
+              {t(recheckFailed ? 'chapterCheck.recheckFocus' : 'drill.mistakesTitle')}
+            </ThemedText>
+            {wrong.map(({ question: missed, userAnswer }) => (
+              <View key={missed.id} style={styles.mistakeItem}>
+                <ThemedText type={recheckFailed ? 'smallBold' : 'small'}>
+                  {`${formatPrompt(missed)} — ${formatSolution(missed)}`}
+                </ThemedText>
+                <ThemedText type="small" themeColor="textSecondary">
+                  {t('chapterCheck.yourAnswer', { answer: userAnswer })}
+                </ThemedText>
+              </View>
             ))}
           </View>
         ) : null}
@@ -271,9 +318,12 @@ export function ChapterCheckRunner({
   const writing = question.writing;
   return (
     <>
-      <ThemedText type="small" themeColor="textSecondary">
-        {t('chapterCheck.progress', { index: index + 1, total: questions.length })}
-      </ThemedText>
+      <View style={styles.headerRow}>
+        <ThemedText type="small" themeColor="textSecondary">
+          {t('chapterCheck.progress', { index: index + 1, total: questions.length })}
+        </ThemedText>
+        {readingAidToggle}
+      </View>
       <ThemedView type="backgroundElement" style={styles.card}>
         <ThemedText type="small" themeColor="textSecondary">
           {question.kind === 'write'
@@ -282,7 +332,7 @@ export function ChapterCheckRunner({
         </ThemedText>
         <View style={styles.prompt}>
           <ThemedText type="subtitle" style={styles.center}>{question.prompt}</ThemedText>
-          {question.roman ? (
+          {readingAid && question.roman ? (
             <ThemedText type="small" themeColor="textSecondary" style={styles.center}>{question.roman}</ThemedText>
           ) : null}
           {question.kind !== 'write' ? <ListenButton key={question.id} question={question} direction={direction} /> : null}
@@ -331,7 +381,12 @@ export function ChapterCheckRunner({
                     {verdict.article ? ` ${t('writing.correctArticle', { article: verdict.article })}` : ''}
                   </ThemedText>
                 ) : null}
-                <ThemedText type="small">{writing.solution}</ThemedText>
+                <ThemedText type="small">{writeQuestionSolution(question, readingAid)}</ThemedText>
+                {!verdict.correct ? (
+                  <ThemedText type="small" themeColor="textSecondary">
+                    {t('chapterCheck.yourAnswer', { answer: draft.trim() || '—' })}
+                  </ThemedText>
+                ) : null}
               </View>
             ) : null}
           </>
@@ -361,9 +416,19 @@ export function ChapterCheckRunner({
               })}
             </View>
             {chosen !== null ? (
-              <ThemedText type="smallBold" themeColor={chosen === question.correctIndex ? 'success' : 'error'}>
-                {chosen === question.correctIndex ? t('drill.correct') : t('drill.wrong')}
-              </ThemedText>
+              <View style={styles.mistakes}>
+                <ThemedText type="smallBold" themeColor={chosen === question.correctIndex ? 'success' : 'error'}>
+                  {chosen === question.correctIndex ? t('drill.correct') : t('drill.wrong')}
+                </ThemedText>
+                {chosen !== question.correctIndex ? (
+                  <>
+                    <ThemedText type="small">{question.options[question.correctIndex]}</ThemedText>
+                    <ThemedText type="small" themeColor="textSecondary">
+                      {t('chapterCheck.yourAnswer', { answer: question.options[chosen] })}
+                    </ThemedText>
+                  </>
+                ) : null}
+              </View>
             ) : null}
           </>
         )}
@@ -456,8 +521,28 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: Spacing.two,
   },
+  headerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: Spacing.two,
+  },
+  aidToggle: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.one,
+    paddingVertical: Spacing.one,
+  },
   mistakes: {
     gap: Spacing.one,
+  },
+  mistakeItem: {
+    gap: 2,
+  },
+  recheckFocus: {
+    borderLeftWidth: 3,
+    paddingLeft: Spacing.two,
   },
   row: {
     flexDirection: 'row',

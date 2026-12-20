@@ -148,6 +148,26 @@ describe('reviewCard - Folgebewertungen', () => {
     expect(lapsed.stability!).toBeLessThan(first.stability!);
   });
 
+  it('laesst die Stabilitaet bei einem Lapse ueberfaelliger Karten nicht steigen (S = 0,4, t = 14 d)', () => {
+    const overdue: FSRSCardState = {
+      ...createCardState('lapse-cap', 'th_to_de', T0),
+      state: 'learning',
+      difficulty: 6.81,
+      stability: 0.4,
+      lastReview: T0,
+      due: T0 + DAY_MS,
+      reps: 1,
+      lapses: 1,
+    };
+    // Ohne Deckel lieferte die Lapse-Formel hier ~0,56 > 0,4.
+    const lapsed = reviewCard(overdue, 1, T0 + 14 * DAY_MS);
+
+    expect(lapsed.lapses).toBe(2);
+    expect(lapsed.state).toBe('learning');
+    expect(lapsed.stability!).toBeLessThanOrEqual(0.4);
+    expect(lapsed.stability!).toBe(0.4);
+  });
+
   it('zaehlt gute Bewertungen nicht als Lapse', () => {
     const first = reviewedCard(3);
     const again = reviewCard(first, 3, T0 + 10 * DAY_MS);

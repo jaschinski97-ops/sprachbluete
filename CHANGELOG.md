@@ -1,6 +1,6 @@
 # Changelog
 
-## 20.12.2026 (Lernführung, Feedback, Lesehilfe-Schalter und FSRS-Lapse-Deckel)
+## 1.2.1 — 20.12.2026 (Lernführung, Feedback, Lesehilfe-Schalter, FSRS-Lapse-Deckel und Live-RSI)
 
 - **Paket (a) — Lernführung, Heutige Runde & Texte:**
   - `src/app/index.tsx`: Sprachwähler schließt nach `chooseGoal` auch während kurzem `profile.review === null`; nach Abschluss aller Kapitel führt der Hauptknopf auf `mode=heute` statt `mode=path`.

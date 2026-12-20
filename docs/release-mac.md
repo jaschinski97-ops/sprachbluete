@@ -98,3 +98,12 @@ Thai-Clips nach, die nach dem 26.10. entstanden sind. Alle sechs Pakete sind ver
   Kapitel-Check, Tempo-Runde; Sprachpaket schon geladen bzw. neu laden.
 - Dann in App Store Connect Version 1.1.0 anlegen (macht `eas metadata:push` mit), Build
   wählen, „Zur Prüfung einreichen“ (Nico).
+
+## Update 1.2.1 (20.12.2026)
+
+- Keine neuen Sprachpakete nötig (Katalog, Hörclips und Bilder unverändert; bestehende Pakete bleiben kompatibel).
+- Version in `app.json`, `package.json`, `package-lock.json` und `store.config.json` auf `1.2.1`, Release-Notes in `store.config.json` für `de-DE`, `en-US`, `es-ES` und `th` aktualisiert. Build-Nummer zählt EAS automatisch hoch (`appVersionSource: remote`).
+- Store-Texte hochladen (nach `npx eas-cli login`): `npx eas-cli metadata:push`.
+- Build & TestFlight-Upload (Cloud-Build, geht von Windows oder Mac): `npx eas-cli build -p ios --profile production --auto-submit`.
+- In TestFlight auf dem iPhone prüfen: Update über 1.2.0 (Lernstände erhalten), Lesehilfe-Schalter (Karten, Lesetexte, Kapitel-Check, Heutige Runde, Einstellungen), Japanisch Kana/Romaji untereinander, Kapitel-Check (erst bei Bestehen abgehakt), Heutige Runde (nur fällige Wiederholungen + Diktat mit Sonderzeichenleiste/Diff), iOS-On-Device-Spracherkennung (Hinweis bei fehlendem Offline-Paket), Sprachpaket-Wiedergabe, Datensicherung („Jetzt sichern“ & „Zurückholen“).
+- Danach in App Store Connect Version 1.2.1 prüfen und „Zur Prüfung einreichen“ (Nico).

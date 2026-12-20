@@ -1,7 +1,7 @@
 {
   "configVersion": 0,
   "apple": {
-    "version": "1.2.0",
+    "version": "1.2.1",
     "copyright": "2026 Nico Jaschinski",
     "categories": [
       "EDUCATION",
@@ -31,7 +31,7 @@
         "marketingUrl": "https://jaschinski97-ops.github.io/sprachbluete/",
         "supportUrl": "https://jaschinski97-ops.github.io/sprachbluete/",
         "privacyPolicyUrl": "https://jaschinski97-ops.github.io/sprachbluete/datenschutz.html",
-        "releaseNotes": "Neu in Version 1.2:\n• Fünf neue Lernsprachen: Französisch, Portugiesisch (Brasilien), Italienisch, Chinesisch und Japanisch – je rund 1.900 Wörter in drei Stufen, 50 Dialoge, Hörclips und Bilder. Chinesisch mit Pinyin und Tönen, Japanisch mit Kana und Romaji.\n• Neue Startseite „Heute“: „Deine Runde“ zeigt, was heute dran ist und wie lange es ungefähr dauert. Dazu Tage in Folge, sichere Wörter und „Frei üben“ für jeden Bereich.\n• Kapitel als Lernzyklus: Verstehen, Wörter und Regel, Selbst anwenden und Kapitel-Check stehen als Phasen untereinander. Du siehst auf einen Blick, wo du stehst und was als Nächstes kommt.\n• Fortschritt: Oben steht jetzt „Was du kannst“, darunter Lernweg und Gedächtnis als Balken."
+        "releaseNotes": "Neu in Version 1.2.1:\n• Lesehilfe umschaltbar: Umschrift, Pinyin und Romaji lassen sich in Karten, Lesetexten, Kapitel-Check, Heutiger Runde und Einstellungen synchron ein- oder ausblenden. Im Japanischen stehen Kana und Romaji jetzt übersichtlich untereinander.\n• Klarere Rückmeldungen: Sprachspezifische Akzent-Tipps (auch für Französisch, Portugiesisch und Italienisch), Artikel-Hinweise, Beispielsätze bei doppelten Wortbedeutungen, Sonderzeichenleiste und farbiger Wortvergleich in „Sag es“ und im Diktat der Heutigen Runde.\n• Bessere Lernführung: Der Kapitel-Check hakt erst bei Bestehen ab, die Heutige Runde zeigt nur echte Wiederholungen (verpasste Karten kommen am Rundenende noch einmal), alle 50 Dialoge je Sprache sind erreichbar und ein Sprachwechsel in „Lernen“ wird sofort auf „Heute“ übernommen.\n• Datenschutz & Stabilität: Die iOS-Spracherkennung läuft strikt auf dem Gerät (mit Hinweis, falls ein Offline-Sprachpaket fehlt), die Wiederherstellung von Sicherungen ist verlässlicher, und viele Fehler und Kontrastdetails wurden behoben."
       },
       "en-US": {
         "title": "Sprachblüte",
@@ -53,7 +53,7 @@
         "marketingUrl": "https://jaschinski97-ops.github.io/sprachbluete/",
         "supportUrl": "https://jaschinski97-ops.github.io/sprachbluete/",
         "privacyPolicyUrl": "https://jaschinski97-ops.github.io/sprachbluete/privacy.html",
-        "releaseNotes": "New in version 1.2:\n• Five new languages to learn: French, Portuguese (Brazil), Italian, Chinese and Japanese – each with around 1,900 words in three levels, 50 dialogues, audio clips and pictures. Chinese with pinyin and tones, Japanese with kana and romaji.\n• New \"Today\" home screen: \"Your round\" shows what is up today and roughly how long it takes, plus your streak, solid words and \"Free practice\" for every area.\n• Chapters as a learning cycle: Understand, Words and rule, Use it yourself and Chapter check are listed as phases. You see at a glance where you are and what comes next.\n• Progress: \"What you can do\" now comes first, followed by bars for your learning path and memory."
+        "releaseNotes": "New in version 1.2.1:\n• Toggleable reading aid: Show or hide romanisation, pinyin and romaji in sync across flashcards, reading texts, chapter checks, today's round and settings. In Japanese, kana and romaji are now stacked clearly on separate lines.\n• Clearer feedback: Language-specific accent hints (including French, Portuguese and Italian), article hints, example sentences for ambiguous word meanings, special-character palettes and colour-coded word diffs in \"Say it\" and the daily round's dictation.\n• Better guidance: Chapter checks only tick off once passed, today's round shows only genuine due reviews (missed cards return at the end of the round), all 50 dialogues per language are reachable and switching language in Learn updates Today immediately.\n• Privacy & stability: iOS speech recognition stays strictly on your device (with a clear note if an offline language model is missing), backup restoration is more reliable, plus many bug and contrast fixes."
       },
       "es-ES": {
         "title": "Sprachblüte",
@@ -75,7 +75,7 @@
         "marketingUrl": "https://jaschinski97-ops.github.io/sprachbluete/",
         "supportUrl": "https://jaschinski97-ops.github.io/sprachbluete/",
         "privacyPolicyUrl": "https://jaschinski97-ops.github.io/sprachbluete/privacy.html",
-        "releaseNotes": "Novedades de la versión 1.2:\n• Cinco idiomas nuevos para aprender: francés, portugués (Brasil), italiano, chino y japonés, cada uno con unas 1.900 palabras en tres niveles, 50 diálogos, audios e imágenes. El chino con pinyin y tonos, el japonés con kana y romaji.\n• Nueva pantalla de inicio «Hoy»: «Tu ronda» muestra qué toca hoy y cuánto dura más o menos, además de tu racha, las palabras seguras y «Práctica libre» para cada área.\n• Capítulos como ciclo de aprendizaje: Entender, Palabras y regla, Aplicarlo tú y Prueba del capítulo aparecen como fases. Ves de un vistazo dónde estás y qué viene después.\n• Progreso: arriba aparece ahora «Lo que sabes hacer», debajo las barras de tu camino de aprendizaje y de tu memoria."
+        "releaseNotes": "Novedades de la versión 1.2.1:\n• Ayuda de lectura activable: Muestra u oculta la transcripción, el pinyin y el romaji de forma sincronizada en tarjetas, textos de lectura, prueba del capítulo, ronda diaria y ajustes. En japonés, el kana y el romaji aparecen ahora uno debajo del otro.\n• Comentarios más claros: Consejos de acentos propios de cada idioma (también francés, portugués e italiano), avisos de artículo, frases de ejemplo para significados ambiguos, barra de caracteres especiales y comparación con colores en «Dilo» y en el dictado de la ronda diaria.\n• Mejor guía de estudio: La prueba del capítulo solo se marca al aprobarla, la ronda diaria muestra solo repasos realmente pendientes (las tarjetas falladas vuelven al final), los 50 diálogos por idioma están disponibles y cambiar de idioma en Aprender actualiza Hoy al instante.\n• Privacidad y estabilidad: El reconocimiento de voz en iOS funciona estrictamente en el dispositivo (con aviso si falta el paquete sin conexión), la restauración de copias es más fiable y se han corregido muchos errores y detalles de contraste."
       },
       "th": {
         "title": "Sprachblüte",
@@ -96,7 +96,7 @@
         "marketingUrl": "https://jaschinski97-ops.github.io/sprachbluete/",
         "supportUrl": "https://jaschinski97-ops.github.io/sprachbluete/",
         "privacyPolicyUrl": "https://jaschinski97-ops.github.io/sprachbluete/privacy.html",
-        "releaseNotes": "มีอะไรใหม่ในเวอร์ชัน 1.2\n• ภาษาใหม่ห้าภาษา: ฝรั่งเศส โปรตุเกส (บราซิล) อิตาลี จีน และญี่ปุ่น แต่ละภาษามีประมาณ 1,900 คำในสามระดับ บทสนทนา 50 บท คลิปเสียงและรูปภาพ ภาษาจีนมีพินอินและวรรณยุกต์ ภาษาญี่ปุ่นมีคานะและโรมาจิ\n• หน้าแรก \"วันนี้\" แบบใหม่: \"รอบของคุณ\" บอกว่าวันนี้ต้องทำอะไรและใช้เวลาประมาณเท่าไร พร้อมจำนวนวันต่อเนื่อง คำที่จำได้แม่น และ \"ฝึกอิสระ\" สำหรับแต่ละหมวด\n• บทเรียนเป็นวงจรการเรียน: เข้าใจ คำศัพท์และกฎ ลองใช้เอง และแบบทดสอบท้ายบท เรียงเป็นขั้น ๆ เห็นได้ทันทีว่าอยู่ตรงไหนและต้องทำอะไรต่อ\n• ความก้าวหน้า: ด้านบนแสดง \"สิ่งที่คุณทำได้\" ด้านล่างเป็นแถบเส้นทางการเรียนและความจำ"
+        "releaseNotes": "มีอะไรใหม่ในเวอร์ชัน 1.2.1\n• เปิดหรือปิดคำช่วยอ่านได้: แสดงหรือซ่อนคำอ่าน พินอิน และโรมาจิให้ตรงกันทั้งในบัตรคำ บทอ่าน แบบทดสอบท้ายบท รอบประจำวัน และการตั้งค่า สำหรับภาษาญี่ปุ่นจะแสดงคานะและโรมาจิเรียงคนละบรรทัดให้อ่านง่ายขึ้น\n• คำแนะนำที่ชัดเจนขึ้น: คำเตือนเรื่องเครื่องหมายเน้นเสียงเฉพาะภาษา (รวมถึงฝรั่งเศส โปรตุเกส และอิตาลี) คำแนะนำคำนำหน้านาม ตัวอย่างประโยคสำหรับคำที่มีความหมายซ้ำกัน แป้นอักขระพิเศษ และการเทียบคำแบบแยกสีใน \"ลองพูด\" และการเขียนตามคำบอกในรอบประจำวัน\n• นำทางการเรียนดีขึ้น: แบบทดสอบท้ายบทจะติ๊กผ่านเมื่อทำผ่านจริง รอบประจำวันแสดงเฉพาะคำที่ถึงรอบทบทวนจริง (คำที่พลาดจะกลับมาซ้ำท้ายรอบ) เข้าถึงบทสนทนาได้ครบทั้ง 50 บทต่อภาษา และการเปลี่ยนภาษาในหน้าเรียนจะอัปเดตหน้า \"วันนี้\" ทันที\n• ความเป็นส่วนตัวและความเสถียร: ระบบจำเสียงบน iOS ทำงานบนอุปกรณ์เท่านั้น (พร้อมคำอธิบายหากยังไม่มีชุดภาษาออฟไลน์) กู้คืนข้อมูลสำรองได้เสถียรขึ้น และแก้ไขข้อผิดพลาดกับรายละเอียดความคมชัดหลายจุด"
       }
     }
   }

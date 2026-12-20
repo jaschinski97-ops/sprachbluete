@@ -1,4 +1,4 @@
-// GENERIERT von scripts/content/generate-ui-language.cjs — Französisch; nicht von Hand editieren, Quelle ist de.ts
+// KI-übersetztes UI-Wörterbuch — Französisch; Referenz ist de.ts
 // Stil: Gegenwärtiges Standard-Französisch, knapp und für eine App-Oberfläche leicht formell.
 // Stand: 548 Keys (Parität zur Referenz), davon 2 als Deutsch-Fallback.
 const fr = {

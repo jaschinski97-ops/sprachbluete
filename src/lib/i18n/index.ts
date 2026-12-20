@@ -50,10 +50,8 @@ export { loadLanguageSetting, saveLanguageSetting } from './prefs';
  * lässt sie sich fest einschalten; solange nicht, gilt `'system'`.
  *
  * AUFBAU:
- *   `dictionaries`   — de (Referenz) + 19 Übersetzungen; en/es sind geprüft,
- *                       die übrigen GENERIERT via
- *                       scripts/content/generate-ui-language.cjs (ar war der
- *                       Pilot, seit 13.09.2026 sind es 20 App-Sprachen)
+ *   `dictionaries`   — de (Referenz) + 11 Übersetzungen (en/es geprüft,
+ *                       weitere KI-übersetzt)
  *   `translate()`    — Nachschlagen mit de-Fallback, `{{name}}`-Interpolation
  *   `I18nProvider`   — lädt die Einstellung und hält sie im Context
  *   `useLocale()`    — Zugang für Screens/Komponenten; ohne Provider
@@ -79,12 +77,8 @@ export const dictionaries: Record<UiLanguage, Partial<Record<TranslationKey, str
  * Schlüssel, für die ein deutscher Fallback ausdrücklich zugelassen ist.
  *
  * Der Vollständigkeitstest verlangt: fehlende Keys ⊆ diese Liste. SEIT DEM
- * 21.09.2026 WIEDER LEER: Die Chrome-Schlüssel des Anker-Umbaus (audio.*,
- * drill.*, stress.*, grammar.*, consonantClass.*, palette.*, termWord.*,
- * dictation.msg*) stehen in ALLEN 20 Wörterbüchern — die 16 generierten
- * über den Merge-Modus des Generierungsskripts
- * (`generate-ui-language.cjs <code> --fehlende`, nur die Differenz, Bestand
- * bytegleich erhalten), es/th/de/en von Hand. Kein deutscher Rest anywhere.
+ * 21.09.2026 WIEDER LEER: Alle UI-Schlüssel stehen vollständig in allen
+ * Wörterbüchern. Kein deutscher Rest anywhere.
  */
 export const FALLBACK_ALLOWED_KEYS: readonly TranslationKey[] = [];
 

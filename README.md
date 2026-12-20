@@ -1,12 +1,13 @@
-# ThaiLernbegleiter
+# Sprachblüte
 
-Offline-Lern-App für **Thai, Englisch, Spanisch und Deutsch**: Karteikarten mit
+Offline-Lern-App für **Thai, Englisch, Spanisch, Deutsch, Französisch,
+Portugiesisch, Italienisch, Chinesisch und Japanisch**: Karteikarten mit
 Bild und Hörclip, Hören und Diktat, Lesen und Schreiben, Sprechen mit
 Tonmessung, Rollenspiele und Grammatik, eingeteilt in Anfänger,
-Fortgeschritten und Profi. Die Oberfläche gibt es in 10 Sprachen (Deutsch,
+Fortgeschritten und Profi. Die Oberfläche gibt es in 12 Sprachen (Deutsch,
 Englisch, Spanisch, Thai, Arabisch, Chinesisch, Hindi, Französisch, Bengalisch,
-Portugiesisch); sie sind nur Oberflächen- und Bedeutungssprachen, keine
-Lernziele.
+Portugiesisch, Italienisch, Japanisch); sie sind nur Oberflächen- und
+Bedeutungssprachen, keine Lernziele.
 
 Die Inhalte erzeugt der Admin selbst mit KI im Entwicklerstudio (Debug-Web-Build).
 Nutzer brauchen keinen KI-Zugang: Sie bekommen die fertigen Inhalte mit der App
@@ -18,7 +19,7 @@ Audio- und SQLite-Module), siehe „Entwicklung“.
 ## Ordnerstruktur
 
 ```
-ThaiSpeaker/
+Sprachbluete/
 ├── src/
 │   ├── app/              Bildschirme (Expo Router): Übersicht, Lernen,
 │   │                     Fortschritt, Einstellungen (+ Studio)
@@ -45,10 +46,10 @@ ThaiSpeaker/
 Konfigurationsdateien. Sprachpakete hängen als Release-Assets am Repo.
 
 **Nur lokal (ignoriert):** `_Local/` und alles auf `*_Local` (lokale Modelle,
-Arbeitsreste), `.content-studio/` (Studio-Arbeitsstand), `pipeline/reports/`
-und `pipeline/logs/` (Prüfberichte, Laufprotokolle), `public/` (Web-Spiegel,
-`npm run web:content`), `build-verification/`, `android/`, `ios/`, `.expo/`,
-`node_modules/`.
+Arbeitsreste), `.content-studio/` (Studio-Arbeitsstand), `pipeline/reports/`,
+`pipeline/logs/` und `measurements/` (Prüfberichte, Messdaten, Laufprotokolle),
+`public/` (Web-Spiegel, `npm run web:content`), `build-verification/`,
+`android/`, `ios/`, `.expo/`, `node_modules/`.
 
 ## Entwicklung
 
@@ -56,7 +57,8 @@ und `pipeline/logs/` (Prüfberichte, Laufprotokolle), `public/` (Web-Spiegel,
 npm install
 npx expo start --web --port 8081 --max-workers 2   # App + Studio im Browser
 node scripts/content/studio.cjs                      # Studio-Helper (Port 8082)
-npx tsc --noEmit && npx jest --maxWorkers=6 --testPathIgnorePatterns=/.claude/   # Typen + App-Tests
+npx tsc --noEmit                                     # Typen prüfen
+$env:NODE_OPTIONS="--max-old-space-size=6144"; npx jest --maxWorkers=6   # App-Tests (PowerShell)
 npm run test:scripts                                 # Tests der Skripte
 ```
 

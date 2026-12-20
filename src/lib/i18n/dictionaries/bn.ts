@@ -1,4 +1,4 @@
-// GENERIERT von scripts/content/generate-ui-language.cjs — Bengalisch; nicht von Hand editieren, Quelle ist de.ts
+// KI-übersetztes UI-Wörterbuch — Bengalisch; Referenz ist de.ts
 // Stil: Standard-Bengalisch in bengalischer Schrift, höflich und knapp.
 // Stand: 548 Keys (Parität zur Referenz), davon 2 als Deutsch-Fallback.
 const bn = {

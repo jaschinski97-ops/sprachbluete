@@ -55,7 +55,6 @@ Gegenmessung der Töne über alle Clips:
 ```bash
 npm run content:measure-tones                          # Katalog + Referenzstimmen
 npm run content:tone-report                            # Thai-Einsilber je Stimme × Sprechanweisung
-node scripts/content/measure-speaker-reference.cjs     # Sprecherreferenz ableiten
 ```
 
 Ergebnisse landen in `pipeline/reports/` (lokal).
@@ -73,8 +72,8 @@ Sprachpaket von GitHub Releases (Abschnitt 5).
 | `production` | aus Paketen | Store |
 
 Gesteuert wird das über `THAISPEAKER_MEDIA=packs` (`metro.config.js` ersetzt
-dann `src/content/assets.ts` durch die leere `assets.packs.ts`). Checkliste
-für das iPhone: `docs/release-candidate-2026-09-30.md`.
+dann `src/content/assets.ts` durch die leere `assets.packs.ts`). Release-Ablauf
+für das iPhone: `docs/release-mac.md`.
 
 Unabhängig vom Medienweg bekommt jeder Nicht-Entwicklungsbau (`expo export`,
 EAS, Gradle-Release) den Katalog als schlanke App-Fassung: ohne Tonmessung,

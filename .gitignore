@@ -58,6 +58,7 @@ yarn-error.*
 # jederzeit regenerierbar) — nur lokal
 /pipeline/reports/
 /pipeline/logs/
+/measurements/
 
 # Katalog je Lernsprache: beim Metro-Start erzeugt (scripts/app-catalog-files.cjs)
 /assets/catalog/

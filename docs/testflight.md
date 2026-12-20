@@ -260,7 +260,7 @@ einen neuen Build hochladen.
 
 ## Checkliste für den ersten Gerätetest
 
-Aus `docs/release-candidate-2026-09-30.md`. Erst selbst durchgehen, bevor du
+Erst selbst durchgehen, bevor du
 externe Tester einlädst. Ergebnisse bitte notieren (oder Claude geben, damit
 sie in die Release-Doku kommen).
 

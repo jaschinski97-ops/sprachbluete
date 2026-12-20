@@ -1,4 +1,4 @@
-// GENERIERT von scripts/content/generate-ui-language.cjs — Hindi; nicht von Hand editieren, Quelle ist de.ts
+// KI-übersetztes UI-Wörterbuch — Hindi; Referenz ist de.ts
 // Stil: Standard-Hindi in Devanagari, höflich und knapp für eine App-Oberfläche.
 // Stand: 548 Keys (Parität zur Referenz), davon 2 als Deutsch-Fallback.
 const hi = {

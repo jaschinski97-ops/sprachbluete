@@ -1,4 +1,4 @@
-// GENERIERT von scripts/content/generate-ui-language.cjs — Ägyptisch-Arabisch; nicht von Hand editieren, Quelle ist de.ts
+// KI-übersetztes UI-Wörterbuch — Ägyptisch-Arabisch; Referenz ist de.ts
 // Stil: Ägyptisches Arabisch, wie in Kairo gesprochen, leicht formal für eine App-Oberfläche.
 // Stand: 548 Keys (Parität zur Referenz), davon 2 als Deutsch-Fallback.
 const ar = {

@@ -4,9 +4,8 @@
  * SEIT DEM 20-SPRACHEN-AUSBAU (13.09.2026, Nutzerwunsch: „die 20 meist-
  * gesprochenen Sprachen der Welt“ in den SPRACHEINSTELLUNGEN): die drei
  * geprüften Oberflächen (de Referenz, en/es) plus der ar-Pilot plus die 15
- * KI-generierten Heimatsprachen — 20 Sprachen insgesamt, deren Wörterbücher
- * die Pipeline (`scripts/content/generate-ui-language.cjs`) aus de.ts
- * übersetzt. Die vier LERNsprachen (th/en/es/de als Ziele) bleiben von
+ * KI-generierten Heimatsprachen — deren Wörterbücher aus de.ts
+ * übersetzt wurden. Die LERNsprachen bleiben von
  * dieser Liste unberührt; sie ist die Frage „in welcher Sprache liest man
  * die App“, nicht „was lernt man“.
  *

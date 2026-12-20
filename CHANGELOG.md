@@ -1,5 +1,34 @@
 # Changelog
 
+## 20.12.2026 (Großes Bug-Audit: ungeschützte und geschützte Bereiche behoben)
+
+- **Ungeschützte Bereiche:**
+  - Datenschutz-Patch iOS für `expo-speech-recognition` (On-Device-Erzwingung) inkl. `scripts/patch-expo-speech-recognition.cjs`, `postinstall`, Expo-Plugin (`scripts/with-on-device-speech.cjs`) und Prüfung in `scripts/content/eas-gate.cjs`.
+  - Audio, Speaking und Mikrofon-Hooks (`audio-mode.ts`, `audio.ts`, `use-microphone-capture.{ts,web.ts}`, `recognition.ts`, `wiedergabe.ts`, `woerter-pruefen.ts`, `word-session.ts`).
+  - Lernlogik, NFC-Normalisierung, Drills, Lesetexte, Wortliste und Kapitelweg (`chapter-check.ts`, `chapter-flow.ts`, `learning-path.ts`, `reading-texts.ts`, `word-list.ts`, `dictation/scoring.ts`, `drills/*`, `production/*`, `writing/compare.ts`, `languages/goals.ts`).
+  - Screens, Navigation, Splash, Runner-Races, Kontrast und 50 Dialoge (`src/app/{index,review}.tsx`, Runner-Komponenten, `conversation/generator.ts`, `use-learner-language.ts`, `animated-icon.tsx`, `vocab-image.tsx`, `settings-sections.tsx`).
+  - ESLint repositoryweit von 40 auf 0 Errors bereinigt (`eslint.config.js` und betroffene Module/Tests).
+  - Paket-Staging, Cache, Blobs, Web-Sync und Bundled-Katalog (`packs/{downloader,loader,state,zip-extractor}.ts`, `blobs/backend.web.ts`, `scripts/sync-web-content.cjs`, `content/bundled.ts`).
+  - Studio, Client, Hash, JSON-Parser und Runtime-Lookups (`src/dev/*`, `clips/lookup.ts`, `content/{ki-json,kreuzpruefung,tone-calibration}.ts`, `generation/tageslimit.ts`, `images/{concept-images,reviewed-assets}.ts`, `providers/text.ts`).
+  - Werkzeuge & Konfiguration: `scripts/content/check.cjs` (O(N) & `decodeAudio`), `scripts/tone-analysis.js`, `app.json` (12/12 iOS-Locales, `recordAudioAndroid` entfernt), `content-plan/romanische-woerter.cjs`, `scripts/release-pipeline.cjs`, `scripts/content/studio.cjs`, `scripts/content/start-local-text.ps1`, `scripts/content/verify-production.cjs`, `scripts/content/tone-eval.cjs`.
+- **Geschützte Bereiche (mit ausdrücklicher Nutzerfreigabe, Schutzstand neu eingetragen):**
+  - Speicherung der Lernstände (`src/lib/storage/{index,backend,backend.web,document-persistence.web}.ts`, `src/lib/backup.ts`, `src/lib/local-backup.ts`; ergänzend `src/lib/repository.ts`): scoped `txStore` ohne Transaktions-Bypass (SQLite + Web) und Serialisierung aller Store-Methoden, Snapshot-Lock in `buildBackupDocument`, serielle Sicherungs-/Restore-Sperre, `onversionchange`-Reopen in IndexedDB, `.tmp` + `move({ overwrite: true })` in `local-backup.ts`, UTF-8-Größenlimit, atomares Profil-Write und `targetLanguageOf`-Prüfung.
+  - Katalog je Lernsprache (`src/lib/content/catalog-languages.ts`): Generationszähler gegen veraltete Ladevorgänge sowie begrenzte Konvergenzschleife in `setCatalogUiLanguage`, sodass auch parallel gestartete oder verdrängte Sprachen atomar die neue App-Sprache erhalten.
+  - Sprachpakete (`src/lib/packs/{store,manifest,config}.ts`; ergänzend `src/lib/packs/downloader.ts`): atomares Ersetzen per `.tmp` + `File.move({ overwrite: true })`, verschärfte `isSafeManifestPath`-Segmentprüfung, Release-Pagination (`?per_page=100`, max. 10 Seiten, Abort-Prüfung, Dedup) und Typ-Guard für `index.json`.
+  - Inhalts-Pipeline (`scripts/content/automatic-delivery.cjs`, `scripts/content/pipeline.cjs`, `src/lib/content/vocab-schema.ts`; ergänzend `scripts/content/studio.cjs`): Quarantäne fehlerhafter Legacy-Checkpoints und erreichbares Studio mit `recoveryError`, Objekt-/Array-Guards für Extras und Ablehnung unvollständiger Beispielsätze, `run.situations` im Live-Kontext sowie ehrliche Budgetmeldung mit Cleanup verwaister Work-Assets, O(N)-Aufbau statt O(N²)-Filterung.
+  - Thai-Töne & Umschrift (`src/lib/content/roman-tone.ts`, `src/lib/content/tone-gate.ts`, `src/lib/thai/tone-exceptions.ts`): Fall-insensitiver `VOKALZEICHEN`-Regex, `normalizeClipText` im `vocab`-Zweig des Ton-Gates, Kommentar `AGENTS.md` → `GEMINI.md` plus Regressionstests. `content:tone-eval` (`_Local/tone-corpus/`, 3966/3967 Clips, gegenüber Baseline 100 % unverändert): echte Soll-Töne bestanden 37,6 %, verworfen 0,1 % (4 Clips), ungeprüft 62,3 %; falsche Freigaben Kontur-Negativproben 2,3 % (n=20268; verworfen 16,7 %), genau eine Silbe falsch 4,0 % (n=3966), Signal umgedreht 4,1 % (n=2698), eingeebnet 0,0 % (n=2698), Register-Negativproben 13,2 % (n=4617).
+- **Bewusst offen (Architektur/Extern):** `src/content/catalog.json` (~91 / 100 MiB GitHub-Limit), `store.config.json` (4/12 Locales), `docs/geschuetzte-bereiche.md:119`, Upstream-Plugin-Version `56.0.1`.
+- **Verifikation:**
+  - `npx tsc --noEmit`: Exit 0 (0 Fehler).
+  - `npm run lint`: Exit 0 (0 Errors, 158 Warnings).
+  - `npm run test:scripts`: Exit 0 (167 pass, 0 fail, 1 skipped; `scripts/schutz.test.cjs` 2/2 pass).
+  - `node scripts/schutz.cjs pruefe`: Exit 0 (43/43 geschützte Dateien unverändert gegenüber neuem Stand).
+  - `node scripts/patch-expo-speech-recognition.cjs --check`: Exit 0 (2 Dateien OK).
+  - `npm run content:tone-tool`: Exit 0.
+  - `npm run content:integrity`: Exit 0 (`entries: 58637`, `missing: { audio: 3578, images: 0 }`, `errors: []`).
+  - `content:tone-eval` (`measurements/tone-eval/{bewertung,nachher}.json`, 3966/3967 Clips, nach Fix byte-identisch): falsche Freigaben Kontur-Negativproben 2,3 % (keine Regression).
+  - `$env:NODE_OPTIONS="--max-old-space-size=6144"; npx jest --maxWorkers=6`: Exit 0 (167/167 Suites, 2116/2116 Tests).
+
 ## 17.11.2026 (Zwei Fehler beim Zurückholen von Sicherungen)
 
 - Geschützter Bereich „Speicherung der Lernstände“, mit Freigabe des Nutzers geändert (`backend.ts`, `backup.ts`; Schutzstand neu eingetragen).

@@ -108,53 +108,67 @@ export function SpeakingRunner({ direction, stage, onExit }: {
   onExit: () => void;
 }) {
   const { t } = useLocale();
-  const [session, setSession] = useState<SpeakingSession | null>(null);
-  const [buildFailed, setBuildFailed] = useState<string | null>(null);
   const [round, setRound] = useState(0);
-  const [index, setIndex] = useState(0);
-  const [attempts, setAttempts] = useState(0);
-  const [result, setResult] = useState<AttemptResult | null>(null);
-  const [processing, setProcessing] = useState(false);
-  const [exampleNotice, setExampleNotice] = useState<string | null>(null);
+  const loadKey = `${round}:${stage ?? ''}:${direction}`;
+  const [loaded, setLoaded] = useState<{ key: string; session: SpeakingSession | null; error: string | null } | null>(null);
+  const [turnState, setTurnState] = useState<{
+    key: string;
+    index: number;
+    attempts: number;
+    result: AttemptResult | null;
+    processing: boolean;
+    exampleNotice: string | null;
+  }>({ key: '0::', index: 0, attempts: 0, result: null, processing: false, exampleNotice: null });
   // WeakSet verhindert Doppelverarbeitung bei manuellem Stopp + Effect, ohne
   // den grossen PCM-Puffer selbst am Leben zu halten.
   const processedCapturesRef = useRef(new WeakSet<CapturedPcm>());
-  const mountedRef = useRef(true);
+  // Laufnummer für Wortwechsel, Sitzungswechsel und Abbau: verwirft späte Auswertungen/Hörbeispiele.
+  const turnGenRef = useRef(0);
   const capture = useMicrophoneCapture({ maxDurationMs: MAX_ATTEMPT_MS });
 
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
+  const isCurrentLoad = loaded?.key === loadKey;
+  const session = isCurrentLoad ? loaded.session : null;
+  const buildFailed = isCurrentLoad ? loaded.error : null;
+  const activeTurn = turnState.key === loadKey
+    ? turnState
+    : { key: loadKey, index: 0, attempts: 0, result: null, processing: false, exampleNotice: null };
+  const { index, attempts, result, processing, exampleNotice } = activeTurn;
+
+  const updateTurn = useCallback(
+    (updater: (current: typeof activeTurn) => typeof activeTurn) => {
+      setTurnState((prev) => {
+        const cur = prev.key === loadKey
+          ? prev
+          : { key: loadKey, index: 0, attempts: 0, result: null, processing: false, exampleNotice: null };
+        return updater(cur);
+      });
+    },
+    [loadKey]
+  );
 
   useEffect(() => {
     let cancelled = false;
-    setSession(null);
-    setBuildFailed(null);
-    setIndex(0);
-    setAttempts(0);
-    setResult(null);
+    turnGenRef.current += 1;
     capture.cancel();
     buildSpeakingSession({ stage, direction })
       .then((built) => {
-        if (!cancelled) setSession(built);
+        if (!cancelled) setLoaded({ key: loadKey, session: built, error: null });
       })
       .catch((e) => {
         // Wie im Fortschritts-Reiter: Ohne den Catch bliebe der Spinner für
         // immer stehen, wenn Zusammenstellen oder Speicher scheitern.
-        if (!cancelled) setBuildFailed(e instanceof Error ? e.message : String(e));
+        if (!cancelled) setLoaded({ key: loadKey, session: null, error: e instanceof Error ? e.message : String(e) });
       });
     return () => {
       cancelled = true;
+      turnGenRef.current += 1;
       capture.cancel();
       void stopPronunciation();
     };
     // Der Capture-Controller aendert seine Objektidentitaet mit seinem Status;
     // ein Neustart der Sitzung soll nur von `round`, Stufe und Richtung abhaengen.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [round, stage, direction]);
+  }, [round, stage, direction, loadKey]);
 
   const prompt = session?.prompts[index] ?? null;
 
@@ -162,33 +176,40 @@ export function SpeakingRunner({ direction, stage, onExit }: {
     async (recording: CapturedPcm, activePrompt: SpeakingPrompt) => {
       if (processedCapturesRef.current.has(recording)) return;
       processedCapturesRef.current.add(recording);
-      setProcessing(true);
+      const gen = turnGenRef.current;
+      updateTurn((cur) => ({ ...cur, processing: true }));
 
       // Erst den Zwischenzustand malen, dann die synchrone F0-Rechnung starten.
       await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      if (turnGenRef.current !== gen) return;
       try {
         const measurement = analyzeToneContour(recording.samples, recording.sampleRate);
         const feedback = feedbackForMeasurement(activePrompt, measurement);
-        if (mountedRef.current) {
-          setResult({
-            capture: {
-              durationMs: recording.durationMs,
-              reachedLimit: recording.reachedLimit,
+        if (turnGenRef.current === gen) {
+          updateTurn((cur) => ({
+            ...cur,
+            result: {
+              capture: {
+                durationMs: recording.durationMs,
+                reachedLimit: recording.reachedLimit,
+              },
+              measurement,
+              feedback,
             },
-            measurement,
-            feedback,
-          });
-          setAttempts((value) => value + 1);
+            attempts: cur.attempts + 1,
+          }));
         }
       } finally {
         // Auch das letzte PCM-Ergebnis wird nach der Auswertung aus dem Hook
         // entfernt. Im UI bleiben nur Dauer, Kontur und Rueckmeldung; die
         // Samples werden weder im Zustand behalten noch gespeichert/uebertragen.
-        capture.clear();
-        if (mountedRef.current) setProcessing(false);
+        if (turnGenRef.current === gen) {
+          capture.clear();
+          updateTurn((cur) => ({ ...cur, processing: false }));
+        }
       }
     },
-    [capture]
+    [capture, updateTurn]
   );
 
   // Der automatische Vier-Sekunden-Stopp kann keinen Rückgabewert an einen
@@ -202,11 +223,12 @@ export function SpeakingRunner({ direction, stage, onExit }: {
 
   const start = useCallback(async () => {
     if (!prompt || processing) return;
+    const gen = turnGenRef.current;
     await stopPronunciation();
-    setResult(null);
-    setExampleNotice(null);
+    if (turnGenRef.current !== gen) return;
+    updateTurn((cur) => ({ ...cur, result: null, exampleNotice: null }));
     await capture.start();
-  }, [capture, processing, prompt]);
+  }, [capture, processing, prompt, updateTurn]);
 
   const stop = useCallback(async () => {
     if (!prompt || processing) return;
@@ -216,6 +238,7 @@ export function SpeakingRunner({ direction, stage, onExit }: {
 
   const playExample = useCallback(async () => {
     if (!prompt || capture.status !== 'idle' || processing) return;
+    const gen = turnGenRef.current;
     try {
       // purpose 'vocabulary': Das Beispiel ist Vokabelmaterial. Ohne Purpose
       // verlangt das Ton-Gate geprüfte Clips, und alles Übrige fiel in die
@@ -223,30 +246,38 @@ export function SpeakingRunner({ direction, stage, onExit }: {
       // Nutzermeldung 10.09.). Das Beispiel bleibt trotzdem nur Hörbeispiel,
       // nie Bewertungsmaßstab (AE-32).
       const kind = await playPronunciation({ text: prompt.thai, language: 'th', purpose: 'vocabulary' });
+      if (turnGenRef.current !== gen) return;
       if (kind === 'tts') {
         // Eine Behauptung „abgespielt“ bei fehlender Stimme wäre gelogen —
         // eindeutig fehlende Thai-Stimme melden wie fehlendes Beispiel.
         const stimme = await isLanguageAvailable('th');
-        setExampleNotice(stimme === false ? t('speaking.noticeNone') : t('speaking.noticeTts'));
+        if (turnGenRef.current !== gen) return;
+        updateTurn((cur) => ({ ...cur, exampleNotice: stimme === false ? t('speaking.noticeNone') : t('speaking.noticeTts') }));
         return;
       }
-      setExampleNotice(
-        kind === 'asset'
-          ? t('speaking.noticeClip')
-          : t('speaking.noticeNone')
-      );
+      updateTurn((cur) => ({
+        ...cur,
+        exampleNotice: kind === 'asset' ? t('speaking.noticeClip') : t('speaking.noticeNone'),
+      }));
     } catch {
-      setExampleNotice(t('speaking.noticeError'));
+      if (turnGenRef.current === gen) {
+        updateTurn((cur) => ({ ...cur, exampleNotice: t('speaking.noticeError') }));
+      }
     }
-  }, [capture.status, processing, prompt, t]);
+  }, [capture.status, processing, prompt, t, updateTurn]);
 
   const next = useCallback(() => {
+    turnGenRef.current += 1;
     capture.cancel();
     capture.clear();
-    setResult(null);
-    setExampleNotice(null);
-    setIndex((value) => value + 1);
-  }, [capture]);
+    updateTurn((cur) => ({
+      ...cur,
+      result: null,
+      exampleNotice: null,
+      processing: false,
+      index: cur.index + 1,
+    }));
+  }, [capture, updateTurn]);
 
   if (buildFailed) {
     return (

@@ -44,3 +44,12 @@ test('Vergleich zählt nur gemeinsame Clips und Proben', () => {
   assert.match(text, /1 gemeinsame Clips/);
   assert.match(text, /FALSCHE Freigabe: Kontur-Negativproben \| 1 \| 100,0 % \| 0,0 %/);
 });
+
+test('validateWorkerCount lehnt 0, negative, gebrochene und ungültige Werte ab', () => {
+  const { validateWorkerCount } = require('./tone-eval.cjs');
+  assert.equal(validateWorkerCount(1), 1);
+  assert.equal(validateWorkerCount('4'), 4);
+  for (const bad of [0, -1, 1.5, 'abc', NaN, Infinity]) {
+    assert.throws(() => validateWorkerCount(bad), /Ungültige Worker-Anzahl/);
+  }
+});

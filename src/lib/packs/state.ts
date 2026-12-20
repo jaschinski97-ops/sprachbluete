@@ -36,6 +36,20 @@ const LEER: PackStatus = { installed: null, latest: undefined, phase: 'idle', pr
 const stand = new Map<PackLanguage, PackStatus>();
 const hoerer = new Set<() => void>();
 const abgefragt = new Set<PackLanguage>();
+const generation = new Map<PackLanguage, number>();
+const downloads = new Map<PackLanguage, AbortController>();
+let genZaehler = 0;
+let basisGen = 0;
+
+function generationVon(language: PackLanguage): number {
+  return generation.get(language) ?? basisGen;
+}
+
+function erhoeheGeneration(language: PackLanguage): number {
+  genZaehler += 1;
+  generation.set(language, genZaehler);
+  return genZaehler;
+}
 
 function setze(language: PackLanguage, patch: Partial<PackStatus>) {
   stand.set(language, { ...(stand.get(language) ?? LEER), ...patch });
@@ -55,40 +69,67 @@ export function packsNeeded(): boolean {
 /** Liest den installierten Stand und fragt einmal die neueste Version ab. */
 export async function refreshPack(language: PackLanguage, { force = false } = {}): Promise<void> {
   if (!packsNeeded()) return;
+  const gen = generationVon(language);
+  const resetBasis = basisGen;
   const aktiv = await activePack(language).catch(() => null);
-  setze(language, { installed: aktiv?.version ?? null });
+  if (resetBasis !== basisGen) return;
+  // Eine laufende oder inzwischen abgeschlossene Installation/Entfernung nicht überschreiben.
+  if (gen === generationVon(language) && !downloads.has(language)) {
+    setze(language, { installed: aktiv?.version ?? null });
+  }
   if (abgefragt.has(language) && !force) return;
   abgefragt.add(language);
   try {
-    setze(language, { latest: await latestPackRelease(language) });
+    const latest = await latestPackRelease(language);
+    if (resetBasis === basisGen) setze(language, { latest });
   } catch {
-    abgefragt.delete(language);
+    if (resetBasis === basisGen) abgefragt.delete(language);
   }
 }
 
 /** Lädt und installiert das Paket; Fortschritt und Fehler landen im Zustand. */
 export async function downloadPack(language: PackLanguage): Promise<boolean> {
   const jetzt = stand.get(language) ?? LEER;
-  if (jetzt.phase === 'downloading' || jetzt.phase === 'installing') return false;
+  if (downloads.has(language) || jetzt.phase === 'downloading' || jetzt.phase === 'installing') return false;
+  const gen = erhoeheGeneration(language);
+  const controller = new AbortController();
+  downloads.set(language, controller);
   setze(language, { phase: 'downloading', progress: 0, grund: undefined });
   try {
     const ergebnis = await installLanguagePack(language, {
+      signal: controller.signal,
       onProgress: ({ stage, bytesWritten, totalBytes }) => {
+        if (controller.signal.aborted || gen !== generationVon(language)) return;
         if (stage === 'download' && totalBytes) setze(language, { progress: Math.min(1, (bytesWritten ?? 0) / totalBytes) });
         if (stage === 'extract' || stage === 'verify' || stage === 'activate') setze(language, { phase: 'installing', progress: 1 });
       },
     });
+    if (controller.signal.aborted || gen !== generationVon(language)) return false;
     setze(language, { installed: ergebnis.version, phase: 'idle', progress: 0 });
     return true;
   } catch (fehler) {
+    if (controller.signal.aborted || gen !== generationVon(language) || (fehler as Error)?.name === 'AbortError') {
+      return false;
+    }
     setze(language, { phase: 'error', progress: 0, grund: fehler instanceof Error ? fehler.message : String(fehler) });
     return false;
+  } finally {
+    if (downloads.get(language) === controller) downloads.delete(language);
   }
 }
 
 export async function removePack(language: PackLanguage): Promise<void> {
+  const gen = erhoeheGeneration(language);
+  const laufend = downloads.get(language);
+  if (laufend) {
+    downloads.delete(language);
+    laufend.abort();
+    setze(language, { phase: 'idle', progress: 0, grund: undefined });
+  }
   await uninstallLanguagePack(language);
-  setze(language, { installed: null, phase: 'idle', progress: 0 });
+  if (gen === generationVon(language)) {
+    setze(language, { installed: null, phase: 'idle', progress: 0, grund: undefined });
+  }
 }
 
 /** Der Zustand einer Sprache, mit Neuzeichnen bei jeder Änderung. */
@@ -135,6 +176,11 @@ export function megabytes(bytes: number): string {
 
 /** Nur für Tests. */
 export function resetPackState(): void {
+  for (const controller of downloads.values()) controller.abort();
+  downloads.clear();
+  genZaehler += 1;
+  basisGen = genZaehler;
+  generation.clear();
   stand.clear();
   abgefragt.clear();
 }

@@ -2,6 +2,7 @@ import type { TextClient, ProviderId } from '../providers/types';
 import type { VocabEntry } from '@/data/vocab-types';
 import { LEARNING_LANGUAGES } from '../languages/definitions';
 import { isLanguageCode } from '../languages/types';
+import { jsonAusText } from './ki-json';
 
 /** Prüfpunkt 3 (Umschrift/Ton/Betonung) je Sprache — aus `definitions.ts`. */
 function pruefPunktDrei(language: string): string {
@@ -76,9 +77,9 @@ export function baueVocabBatchPruefPrompt(
   ].join('\n');
 }
 
-/** Urteils-JSON lesen — toleriert Code-Zäune, sonst Fehler. */
+/** Urteils-JSON lesen — toleriert Code-Zäune (auch mit Prosa), sonst Fehler. */
 export function parseUrteil(roh: string): KreuzUrteil {
-  const json = roh.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '');
+  const json = jsonAusText(roh);
   const geparst = JSON.parse(json) as { urteil?: unknown; gruende?: unknown };
   if (
     typeof geparst !== 'object' ||
@@ -104,7 +105,8 @@ const KEIN_URTEIL: KreuzUrteil = {
  * Urteile oder null, wenn nichts Vergleichbares übrig bleibt.
  */
 function retteUrteile(text: string): unknown[] | null {
-  const start = text.indexOf('[');
+  const match = /"urteile"\s*:\s*\[/.exec(text);
+  const start = match ? match.index + match[0].length - 1 : text.indexOf('[');
   if (start === -1) return null;
   let versuche = 0;
   for (
@@ -134,23 +136,27 @@ function retteUrteile(text: string): unknown[] | null {
  * Indizes werden NICHT erraten: Sie gelten als Mangel (fail-closed).
  */
 export function parseUrteile(roh: string, anzahl: number): KreuzUrteil[] {
-  const json = roh.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '');
-  let geparst: { urteile?: unknown };
+  const json = jsonAusText(roh);
+  let geparst: unknown;
   try {
-    geparst = JSON.parse(json) as { urteile?: unknown };
+    geparst = JSON.parse(json);
   } catch (fehler) {
     const gerettet = retteUrteile(json);
     if (!gerettet) throw fehler;
     geparst = { urteile: gerettet };
   }
-  if (!Array.isArray(geparst.urteile)) {
+  const objekt =
+    geparst !== null && typeof geparst === 'object' && !Array.isArray(geparst)
+      ? (geparst as { urteile?: unknown })
+      : null;
+  if (!objekt || !Array.isArray(objekt.urteile)) {
     // Einzelform: ein Eintrag im Paket, das Modell antwortete wie gehabt.
     if (anzahl === 1) return [parseUrteil(json)];
     throw Error('Prüfer-Antwort enthält keine "urteile"-Liste.');
   }
   const jeIndex = new Map<number, KreuzUrteil>();
   let position = 0;
-  for (const rohUrteil of geparst.urteile) {
+  for (const rohUrteil of objekt.urteile) {
     if (typeof rohUrteil !== 'object' || rohUrteil === null) continue;
     const eintrag = rohUrteil as Record<string, unknown>;
     const index = typeof eintrag.index === 'number' ? eintrag.index : position;

@@ -39,7 +39,7 @@ const MARKIERUNG_ZU_TON: Record<string, Tone> = {
 };
 
 /** Vokalbuchstaben der Umschrift inklusive ʉ und æ (mʉʉ, khæ̂ng & Co.). */
-const VOKALZEICHEN = /[aeiouəɛɔɯɪʉæ]/;
+const VOKALZEICHEN = /[aeiouəɛɔɯɪʉæ]/i;
 
 /** Ton eines einzelnen Umschrift-Segments (z. B. „kǎao") oder null. */
 export function tonAusRomanToken(token: string): Tone | null {

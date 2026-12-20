@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Portugiesischer und italienischer Wortschatz aus dem vorhandenen Bestand
- * (07.11.2026), nach dem Muster von `franzoesisch.cjs`.
+ * (07.11.2026).
  *
  * Jeder Begriff liegt in den anderen Lernsprachen schon mit Bedeutungen in
  * allen zehn App-Sprachen vor, meist mit Beispielsätzen samt Übersetzungen
@@ -283,7 +283,7 @@ function baue(sprache) {
       if (sprache === 'pt' && satzRoh && satzRoh !== '0' && !satz) offen.push(`${datei}: ${roh} Satz ${satzRoh} fehlt`);
       if (satz) {
         const texte = Object.fromEntries(UI.map((ui) => [ui, satz[ui]]));
-        if (sprache === 'pt' && eigener) texte.pt = eigener;
+        if (eigener) texte[sprache] = eigener;
         const zieltext = sprache === 'pt' ? texte.pt : eigener;
         doc.exampleTerm = zieltext;
         // Wie bei Französisch: Die Satz-Umschrift blendet die App bei lateinischer Schrift aus.

@@ -1,5 +1,5 @@
 import type { VocabEntry } from '@/data/vocab-types';
-import { termWithArticle } from '@/data/vocab-helpers';
+import { readingOf, termWithArticle } from '@/data/vocab-helpers';
 
 import { seededRandom, shuffled } from './drills/random';
 import type { FSRSCardState, Rating } from './fsrs/types';
@@ -94,7 +94,7 @@ function wordOf(entry: VocabEntry, language: string): string {
 }
 
 function romanOf(entry: VocabEntry): string | null {
-  const roman = entry.ipa ?? entry.romanization;
+  const roman = entry.ipa ?? readingOf(entry);
   return roman && roman !== entry.term ? roman : null;
 }
 
@@ -148,12 +148,14 @@ const LEADING_WORDS: Partial<Record<string, RegExp>> = {
   es: /^(el|la|los|las|un|una)\s+/,
   fr: /^(le|la|les|un|une|se)\s+|^l'|^s'/,
   pt: /^(o|a|os|as|um|uma)\s+/,
+  it: /^(il|lo|la|i|gli|le|un|uno|una)\s+|^l'|^un'/,
 };
 
 function normalizeMeaning(text: string, language: string): string {
   let basis = text
     .normalize('NFC')
     .toLowerCase()
+    .replace(/[’‘ʼ]/g, "'")
     .replace(/\([^)]*\)|（[^）]*）/g, ' ')
     .replace(/[\p{P}\p{S}]/gu, (character) => (character === "'" ? character : ' '))
     .replace(/\s+/g, ' ')
@@ -170,7 +172,7 @@ export function meaningTargets(meaning: string): string[] {
 }
 
 function withoutMarks(text: string): string {
-  return text.normalize('NFD').replace(/\p{M}/gu, '').normalize('NFC');
+  return text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').normalize('NFC');
 }
 
 export type MeaningVerdict = { correct: boolean; exact: boolean };
@@ -192,7 +194,9 @@ export function compareMeaning(given: string, meaning: string, language: string)
     const length = [...target].length;
     // Schriften ohne Wortabstände (Chinesisch, Japanisch, Thai) und kurze
     // Wörter bekommen keine Toleranz: Ein Zeichen anders ist dort ein anderes Wort.
-    const tolerance = /\s|[a-zÀ-ɏЀ-ӿ]/.test(target) ? (length >= 9 ? 2 : length >= 5 ? 1 : 0) : 0;
+    const hasSpaceFreeScript = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}]/u.test(target);
+    const isTypoTolerantScript = !hasSpaceFreeScript && /[a-z\u00C0-\u024F\u1E00-\u1EFF\u0400-\u04FF]/i.test(target);
+    const tolerance = isTypoTolerantScript ? (length >= 9 ? 2 : length >= 5 ? 1 : 0) : 0;
     if (tolerance > 0 && editDistance(bare, withoutMarks(target)) <= tolerance) return { correct: true, exact: false };
   }
   return { correct: false, exact: false };

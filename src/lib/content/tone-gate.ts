@@ -152,7 +152,8 @@ export function sollToneFuerClip(
   woerter: readonly ToneWort[]
 ): SollToene | null {
   if (clip.kind === 'vocab') {
-    const wort = woerter.find((w) => w.id === clip.sourceId && w.term === clip.text);
+    const text = normalizeClipText(clip.text);
+    const wort = woerter.find((w) => w.id === clip.sourceId && normalizeClipText(w.term) === text);
     if (!wort?.syllables?.length || !tonalgGeprueft(wort)) return null;
     const toene: Tone[] = [];
     for (const silbe of wort.syllables) {

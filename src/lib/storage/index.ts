@@ -76,7 +76,7 @@ export async function isStorageDegraded(): Promise<boolean> {
  * Absturz mitten in der Arbeit keine Rückgabe versprechen kann.
  */
 export type TransactionalDataStore = DataStore & {
-  withTransactionAsync<T>(work: () => Promise<T>): Promise<T>;
+  withTransactionAsync<T>(work: (tx: DataStore) => Promise<T>): Promise<T>;
 };
 
 const storeLocks = new WeakMap<DataStore, Promise<unknown>>();
@@ -115,10 +115,13 @@ export function withStoreLock<T>(db: DataStore, work: () => Promise<T>): Promise
  * Die Sperre ist auch für Backend-Transaktionen nötig, weil SQLites
  * `withTransactionAsync` konkurrierende Aufrufe eben NICHT serialisiert.
  */
-export function transact<T>(db: DataStore, work: () => Promise<T>): Promise<T> {
+export function transact<T>(
+  db: DataStore,
+  work: (tx: DataStore) => Promise<T>
+): Promise<T> {
   return withStoreLock(db, () => {
-    const tx = db as TransactionalDataStore;
-    return tx.withTransactionAsync ? tx.withTransactionAsync(work) : work();
+    const transactional = db as TransactionalDataStore;
+    return transactional.withTransactionAsync ? transactional.withTransactionAsync(work) : work(db);
   });
 }
 

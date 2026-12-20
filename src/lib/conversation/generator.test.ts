@@ -86,4 +86,13 @@ describe('createSituationClient — ein Wiederholungsversuch je Situation', () =
     await expect(createSituationClient(client).generate(spec)).rejects.toThrow('HTTP 500');
     expect(complete).toHaveBeenCalledTimes(1);
   });
+
+  it('D-25: System-Prompt nennt alle aktuellen Lernsprachen statt nur der ersten vier', async () => {
+    const { client, complete } = clientMit([gueltigesJson()]);
+    await createSituationClient(client).generate(spec);
+    const system = (complete.mock.calls[0] as unknown as [{ system: string }])[0].system;
+    for (const label of ['Thai', 'Englisch', 'Spanisch', 'Deutsch', 'Französisch', 'Portugiesisch', 'Italienisch', 'Chinesisch', 'Japanisch']) {
+      expect(system).toContain(label);
+    }
+  });
 });

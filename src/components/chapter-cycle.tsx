@@ -52,6 +52,7 @@ export function ChapterCycle({
   const { t } = useLocale();
   const theme = useTheme();
   const [offen, setOffen] = useState<number | null>(null);
+  const [now] = useState(() => Date.now());
   const upNext = nextOpenStep(steps, practised);
   const phases = chapterPhases(steps);
   const checkPhase = phases.find((phase) => phase.steps.some(({ step }) => step[0] === 'kapitelCheck'));
@@ -59,7 +60,6 @@ export function ChapterCycle({
   const aktuell = finished ? -1 : lernPhasen.findIndex((phase) => phase.steps.some(({ index }) => index === upNext));
   const sichtbar = offen ?? aktuell;
   const warum = aktuell >= 0 ? lernPhasen[aktuell] : finished ? null : checkPhase;
-  const now = Date.now();
   const checkIndex = checkPhase?.steps[0]?.index ?? -1;
   const nachtestFaellig = finished && recheckDue(true, check, now);
   const checkJetzt = !finished && upNext === checkIndex;

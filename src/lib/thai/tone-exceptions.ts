@@ -11,7 +11,7 @@
  * beide (die Engine gibt dann einen Hinweis aus).
  *
  * Quellen der Lesungen: en.wiktionary.org (Paiboon-Zeile der Aussprache-
- * tabelle, abgerufen 24.10.2026) und für ไหม die Projektregel in AGENTS.md.
+ * tabelle, abgerufen 24.10.2026) und für ไหม die Projektregel in GEMINI.md.
  * Die Goldstandard-Messung (`thai-tone-gold.ts`) deckte auf, dass เท่าไร
  * und เมื่อไร regulär „rai“ lauten (nur ไหร่ ist tief) — sie stehen nicht hier.
  */

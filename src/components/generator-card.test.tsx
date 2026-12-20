@@ -163,3 +163,50 @@ test('Die Zähler-Zeile zeigt den Bestand je Sprache mit Hervorhebung der Wahl',
   expect(json).toContain('Spanisch: …');
   await act(async () => { tree.unmount(); });
 });
+
+test('S-17: verwirft verspätete loadApiKey-Ergebnisse nach Anbieterwechsel', async () => {
+  const apiKeyModule = jest.requireMock('@/lib/api-key') as { loadApiKey: jest.Mock };
+  const originalLoad = apiKeyModule.loadApiKey;
+  let resolveGemini!: (value: string | null) => void;
+  let resolveChatgpt!: (value: string | null) => void;
+  apiKeyModule.loadApiKey = jest.fn((provider: string) =>
+    new Promise<string | null>((resolve) => {
+      if (provider === 'gemini') resolveGemini = resolve;
+      else resolveChatgpt = resolve;
+    })
+  );
+  let tree!: ReactTestRenderer;
+  try {
+    const common = {
+      heading: 'Test',
+      description: 'Test',
+      group: 'images' as const,
+      onChoiceChange: () => {},
+      statusLine: 'Test',
+      runOptions: [{ id: 'full', label: 'Alle', hint: '2 Bilder' }],
+      onStart: async () => {},
+      onFinished: () => {},
+      onDelete: async () => {},
+      canDelete: false,
+      deleteLabel: 'Löschen',
+    };
+    await act(async () => {
+      tree = create(<GeneratorCard {...common} choice={{ provider: 'gemini', model: 'g' }} />);
+    });
+    await act(async () => {
+      tree.update(<GeneratorCard {...common} choice={{ provider: 'chatgpt', model: 'c' }} />);
+    });
+    await act(async () => {
+      resolveChatgpt('new-chatgpt-key');
+    });
+    await act(async () => {
+      resolveGemini('stale-gemini-key');
+    });
+    const json = JSON.stringify(tree.toJSON());
+    expect(json).toContain('new-chatgpt-key');
+    expect(json).not.toContain('stale-gemini-key');
+    await act(async () => { tree.unmount(); });
+  } finally {
+    apiKeyModule.loadApiKey = originalLoad;
+  }
+});

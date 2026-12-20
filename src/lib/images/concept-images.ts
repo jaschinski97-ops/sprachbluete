@@ -22,7 +22,7 @@ import { LANGUAGE_CODES } from '../languages/types';
 export const CONCEPT_IMAGE_PREFIX = 'concept-';
 
 /** Was die Bildsuche von einem Wort braucht. */
-export type ImageWord = { id: string; concept?: string; language?: string };
+export type ImageWord = { id: string; concept?: string; language?: string; isConcrete?: boolean };
 
 /** Was die Sprachzuordnung von einem Bild-Dokument braucht. */
 export type ImageDocLike = { id: string; vocabId?: string; concept?: string; language?: string };
@@ -110,7 +110,12 @@ export function imageOrphanedBy(
   words: readonly ImageWord[]
 ): boolean {
   if (!isConceptImage(doc)) return removedIds.has(doc.vocabId || doc.id);
-  const before = words.filter((word) => word.concept === doc.concept && (!doc.language || word.language === doc.language));
+  const before = words.filter(
+    (word) =>
+      word.concept === doc.concept &&
+      word.isConcrete !== false &&
+      (!doc.language || word.language === doc.language)
+  );
   if (!before.some((word) => removedIds.has(word.id))) return false;
   return before.every((word) => removedIds.has(word.id));
 }

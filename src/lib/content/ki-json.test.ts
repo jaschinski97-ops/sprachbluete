@@ -45,4 +45,24 @@ describe('listeAusAntwort — KI-Antworten lesen und retten', () => {
     expect(() => listeAusAntwort('{"woerter": [ {"ter')).toThrow(/nicht retten/);
     expect(() => listeAusAntwort('gar kein json')).toThrow();
   });
+
+  it('D-16: extrahiert vollständiges JSON aus Codeblock trotz Prosa davor und danach', () => {
+    const roh = 'Hier ist deine Liste:\n```json\n{"woerter": [{"term": "a"}, {"term": "b"}]}\n```\nViel Erfolg!';
+    expect(listeAusAntwort(roh)).toEqual({
+      woerter: [{ term: 'a' }, { term: 'b' }],
+      abgeschnitten: false,
+    });
+  });
+
+  it('D-16: rettet abgeschnittenen Codeblock mit Vorprosa und eckiger Klammer im Text', () => {
+    const roh = '[Hinweis] Hier ist die Antwort:\n```json\n{"woerter": [{"term": "a"}, {"term": "b';
+    expect(listeAusAntwort(roh)).toEqual({
+      woerter: [{ term: 'a' }],
+      abgeschnitten: true,
+    });
+  });
+
+  it('D-16: wirft bei null sauber ohne TypeError', () => {
+    expect(() => listeAusAntwort('null')).toThrow(/keine "woerter"-Liste/);
+  });
 });

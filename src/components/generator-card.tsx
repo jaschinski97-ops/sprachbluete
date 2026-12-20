@@ -278,15 +278,22 @@ export function GeneratorCard({
   const parallel = parallelFuer({ provider, parallel: Number(gleichzeitig.puffer.trim()) || undefined }, groupInfo.needs);
 
   useEffect(() => {
+    let cancelled = false;
     (async () => {
-      setMode(await getKeyStorageMode());
+      const storageMode = await getKeyStorageMode();
+      if (cancelled) return;
+      setMode(storageMode);
       // Nutzerentscheidung 09.09.2026: Der gespeicherte Schlüssel wird ins
       // Feld geladen und im Klartext angezeigt — es steht eh nur im lokalen
       // Debug-Studio, und nach einem Neuladen soll nichts neu getippt werden.
       const stored = await loadApiKey(provider);
+      if (cancelled) return;
       setKeyStored(Boolean(stored));
       setKey(stored ?? '');
     })();
+    return () => {
+      cancelled = true;
+    };
   }, [provider]);
 
   const onSaveKey = useCallback(async () => {

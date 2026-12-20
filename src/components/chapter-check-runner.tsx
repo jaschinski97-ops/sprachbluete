@@ -10,7 +10,7 @@ import { ThemedView } from './themed-view';
 import { activeVocabularyFor } from '@/data/active-vocabulary';
 import { Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
-import { playPronunciationWithStatus } from '@/lib/audio';
+import { playPronunciationWithStatus, stopPronunciation } from '@/lib/audio';
 import { buildChapterCheck, CHECK_PASS, checkPassed, type CheckQuestion } from '@/lib/chapter-check';
 import { daysUntilRecheck, type CheckKind, type CheckRecord } from '@/lib/chapter-recheck';
 import { useLocale } from '@/lib/i18n';
@@ -53,6 +53,7 @@ export function ChapterCheckRunner({
   // Die Aussaat bleibt je Versuch fest: Lädt der Bildschirm das Kapitel neu
   // (neues Objekt, gleicher Inhalt), entstehen dieselben Fragen.
   const [seed, setSeed] = useState(() => Date.now());
+  const [now, setNow] = useState(() => Date.now());
   // Die Art des Durchgangs steht beim Start fest — nach dem Bestehen wäre
   // das Kapitel sonst mitten im Ergebnis schon ein „Übungsdurchgang“.
   const [runKind, setRunKind] = useState<CheckKind>(kind);
@@ -65,6 +66,20 @@ export function ChapterCheckRunner({
   const [answers, setAnswers] = useState<Answer[]>([]);
   const [saved, setSaved] = useState<'idle' | 'saving' | 'done' | 'failed'>('idle');
   const [savedRecord, setSavedRecord] = useState<CheckRecord | null>(null);
+  // Ref-Sperren gegen doppelte Antwort-/Weiter-Taps und parallele Speicherläufe.
+  const answeredRef = useRef<string | null>(null);
+  const advancedRef = useRef<string | null>(null);
+  const answersRef = useRef<Answer[]>([]);
+  const savingRef = useRef(false);
+  const saveGenRef = useRef(0);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      saveGenRef.current += 1;
+    };
+  }, []);
   const target = targetLanguageOf(direction);
   const questions = useMemo(
     () => buildChapterCheck(chapter, direction, uiLanguage, seed, activeVocabularyFor(target)),
@@ -76,49 +91,78 @@ export function ChapterCheckRunner({
   const over = started && index >= questions.length;
   const answered = question?.kind === 'write' ? verdict !== null : chosen !== null;
 
-  useEffect(() => {
-    if (!over || saved !== 'idle') return;
+  const saveResult = useCallback((activeKind: CheckKind, didPass: boolean) => {
     // Nichts zu speichern: ein Übungsdurchgang oder ein erster Versuch, der nicht reichte.
-    if (runKind === 'practice' || (runKind === 'first' && !passed)) {
+    if (activeKind === 'practice' || (activeKind === 'first' && !didPass)) {
       setSaved('done');
       return;
     }
+    if (savingRef.current) return;
+    const gen = ++saveGenRef.current;
+    savingRef.current = true;
     setSaved('saving');
-    onResult(runKind, passed).then(
-      (next) => { setSavedRecord(next); setSaved('done'); },
-      () => setSaved('failed')
-    );
-  }, [over, passed, runKind, saved, onResult]);
+    onResult(activeKind, didPass).then(
+      (nextRec) => {
+        if (!mountedRef.current || saveGenRef.current !== gen) return;
+        setNow(Date.now());
+        setSavedRecord(nextRec);
+        setSaved('done');
+      },
+      () => {
+        if (mountedRef.current && saveGenRef.current === gen) setSaved('failed');
+      }
+    ).finally(() => {
+      if (saveGenRef.current === gen) savingRef.current = false;
+    });
+  }, [onResult]);
 
   const remember = (entry: CheckQuestion, right: boolean) => {
-    setAnswers((previous) => [...previous, { question: entry, correct: right }]);
+    answersRef.current = [...answersRef.current, { question: entry, correct: right }];
+    setAnswers(answersRef.current);
     if (entry.vocabId) void recordWordPractice(entry.vocabId, right).catch(() => {});
   };
   const choose = (optionIndex: number) => {
-    if (!question || answered) return;
+    if (!question || answered || answeredRef.current === question.id) return;
+    answeredRef.current = question.id;
     setChosen(optionIndex);
     remember(question, optionIndex === question.correctIndex);
   };
   const submit = () => {
-    if (!question?.writing || answered) return;
+    if (!question?.writing || answered || answeredRef.current === question.id) return;
+    answeredRef.current = question.id;
     const result = compareWriting(draft, { language: question.writing.language, targets: question.writing.targets });
     setVerdict(result);
     remember(question, result.correct);
   };
   const next = () => {
+    if (!question || advancedRef.current === question.id) return;
+    advancedRef.current = question.id;
+    const nextIndex = index + 1;
     setChosen(null);
     setDraft('');
     setVerdict(null);
     setPaletteOpen(false);
-    setIndex((value) => value + 1);
+    setIndex(nextIndex);
+    if (nextIndex >= questions.length) {
+      const totalCorrect = answersRef.current.filter((entry) => entry.correct).length;
+      saveResult(runKind, checkPassed(totalCorrect, questions.length));
+    }
   };
   const restart = () => {
+    const ts = Date.now();
+    saveGenRef.current += 1;
+    savingRef.current = false;
+    answeredRef.current = null;
+    advancedRef.current = null;
+    answersRef.current = [];
     setSeed((value) => value + 1);
+    setNow(ts);
     setRunKind(kind);
     setIndex(0);
     setChosen(null);
     setDraft('');
     setVerdict(null);
+    setPaletteOpen(false);
     setAnswers([]);
     setSaved('idle');
     setSavedRecord(null);
@@ -126,7 +170,7 @@ export function ChapterCheckRunner({
 
   const nextRecheckLine = (from: CheckRecord | null) => from ? (
     <ThemedText type="small" themeColor="textSecondary">
-      {t('chapterCheck.nextRecheck', { days: daysUntilRecheck(from, Date.now()) })}
+      {t('chapterCheck.nextRecheck', { days: daysUntilRecheck(from, now) })}
     </ThemedText>
   ) : null;
 
@@ -181,7 +225,10 @@ export function ChapterCheckRunner({
         <ThemedText type="small">{message}</ThemedText>
         {nextRecheckLine(runKind === 'practice' ? record : savedRecord)}
         {saved === 'failed' ? (
-          <ThemedText type="small" themeColor="error">{t('chapterCheck.saveFailed')}</ThemedText>
+          <View style={styles.mistakes}>
+            <ThemedText type="small" themeColor="error">{t('chapterCheck.saveFailed')}</ThemedText>
+            <ThemedButton label={t('common.retry')} onPress={() => saveResult(runKind, passed)} />
+          </View>
         ) : null}
         {wrong.length > 0 ? (
           <View style={styles.mistakes}>
@@ -202,7 +249,12 @@ export function ChapterCheckRunner({
               disabled={saved === 'saving'}
             />
           ) : !passed ? (
-            <ThemedButton label={t('chapterCheck.retry')} onPress={restart} variant="primary" />
+            <ThemedButton
+              label={t('chapterCheck.retry')}
+              onPress={restart}
+              variant="primary"
+              disabled={saved === 'saving'}
+            />
           ) : null}
           <ThemedButton
             label={t('common.back')}
@@ -340,6 +392,7 @@ function ListenButton({ question, direction }: { question: CheckQuestion; direct
     played.current = true;
     play();
   }, [play, question.kind]);
+  useEffect(() => () => { void stopPronunciation(); }, []);
   return (
     <Pressable
       onPress={play}

@@ -13,7 +13,7 @@
  *
  * Die Sätze sind aus diesen Wörtern zusammengesetzt (Thai kennt keine Tonänderung im
  * Satz); einzige Satzregel: ไหม als Fragepartikel „mái“ (Wiktionary-Nebenform, Projekt-
- * regel in AGENTS.md). Zahlwörter kommen im Test aus `data/numbers.ts` (Wikipedia
+ * regel in GEMINI.md). Zahlwörter kommen im Test aus `data/numbers.ts` (Wikipedia
  * „Thai numerals“, IPA der Quelle).
  */
 

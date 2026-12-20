@@ -112,13 +112,18 @@ async function handleTtsProxy(req, res, {
     const apiKey = getApiKey();
     if (!apiKey) throw ttsRequestError(500, 'OPENAI_API_KEY ist im Helper nicht gesetzt (Umgebung, nicht Datei).');
 
+    const upstreamAbort = new AbortController();
+    const timeoutSignal = AbortSignal.timeout(limits.timeoutMs);
+    const signal = typeof AbortSignal.any === 'function'
+      ? AbortSignal.any([upstreamAbort.signal, timeoutSignal])
+      : upstreamAbort.signal;
     let upstream;
     try {
       upstream = await openaiFetch(OPENAI_SPEECH_URL, {
         method: 'POST',
         headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({ model, voice, input: text, response_format: 'mp3', ...(instructions ? { instructions } : {}) }),
-        signal: AbortSignal.timeout(limits.timeoutMs),
+        signal,
       });
     } catch (error) {
       throw ttsRequestError(502, `OpenAI nicht erreichbar (${error.message}).`, true);
@@ -134,17 +139,45 @@ async function handleTtsProxy(req, res, {
       'X-Tts-Model': model,
       'X-Tts-Voice': voice,
     });
+    const stream = Readable.fromWeb(upstream.body);
+    let clientGone = false;
+    const onClientAbort = () => {
+      if (res.writableEnded) return;
+      clientGone = true;
+      upstreamAbort.abort();
+      stream.destroy();
+    };
+    res.once('close', onClientAbort);
+    const waitDrain = () => new Promise((resolve, reject) => {
+      const cleanup = () => {
+        res.removeListener?.('drain', onDrain);
+        res.removeListener?.('close', onClose);
+        res.removeListener?.('error', onError);
+      };
+      const onDrain = () => { cleanup(); resolve(); };
+      const onClose = () => { cleanup(); reject(new Error('Client-Verbindung geschlossen.')); };
+      const onError = (err) => { cleanup(); reject(err ?? new Error('Client-Schreibfehler.')); };
+      res.once('drain', onDrain);
+      res.once('close', onClose);
+      res.once('error', onError);
+    });
     let bytes = 0;
     try {
-      for await (const chunk of Readable.fromWeb(upstream.body)) {
+      for await (const chunk of stream) {
+        if (clientGone) throw new Error('Client-Verbindung geschlossen.');
         bytes += chunk.length;
         if (bytes > limits.maxAudioBytes) throw new Error(`Antwort größer als ${limits.maxAudioBytes} Byte.`);
-        if (!res.write(chunk)) await new Promise((resolve) => res.once('drain', resolve));
+        if (!res.write(chunk)) await waitDrain();
       }
-      res.end();
+      if (!clientGone) res.end();
     } catch (error) {
-      res.destroy();
+      upstreamAbort.abort();
+      stream.destroy();
+      try { await upstream.body?.cancel?.(); } catch { /* bereits gesperrt oder geschlossen */ }
+      if (!res.destroyed) res.destroy();
       throw ttsRequestError(502, `Übertragung abgebrochen: ${error.message}`, true);
+    } finally {
+      res.removeListener?.('close', onClientAbort);
     }
     try { logRun({ script: 'studio-helper', action: 'openai-tts', model, voice, items: 1, result: 'ok', notes: `${purpose ? `Zweck ${purpose}; ` : ''}${bytes} Byte Audio${gewartetSekunden > 0 ? `; nach ${gewartetSekunden}s Limit-Warte` : ''}` }); } catch { /* siehe oben */ }
   } catch (error) {
@@ -159,8 +192,9 @@ async function handleTtsProxy(req, res, {
 function createStudio(root, { getApiKey, openaiFetch, logRun, allowRequest = createRateLimiter() } = {}) {
   const pipeline = new ContentPipeline(root);
   const delivery = new AutomaticDelivery(pipeline);
-  const ready = delivery.recover();
-  void ready.catch(error => console.error('Automatische Wiederherstellung:', error.message));
+  const ready = delivery.recover().catch(error => {
+    console.error('Automatische Wiederherstellung:', error.message);
+  });
   let queue = Promise.resolve();
   let generationQueue = Promise.resolve();
   let generating = 0;
@@ -190,6 +224,7 @@ function createStudio(root, { getApiKey, openaiFetch, logRun, allowRequest = cre
       if (req.method === 'GET' && req.url === '/state') {
         const state = await pipeline.state();
         state.shipped = delivery.catalog() ?? state.shipped;
+        if (delivery.recoveryError) state.recoveryError = delivery.recoveryError;
         json(200, state); return;
       }
       // Turbo (23.10.2026): Die Wortschatz-Karte brauchte je Paket den ganzen

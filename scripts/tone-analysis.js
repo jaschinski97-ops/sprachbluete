@@ -8,7 +8,8 @@ globalThis.ToneAnalysis = (() => { const exports = {};
  * `scripts/tone-contour.html` verwendet jetzt diesen gemeinsamen Kern.
  * 40-ms-Fenster, 10-ms-Schritt,
  * normierte Autokorrelation von 70 bis 400 Hz, Energie- und
- * Korrelationsschwelle, Medianfilter (3), laengste stimmhafte Strecke,
+ * Korrelationsschwelle, stetiger Kandidatenpfad (Viterbi), Medianfilter (3),
+ * laengste stimmhafte Strecke,
  * einmalige grobe Oktavkorrektur und 8 % Beschnitt an beiden Raendern.
  * Ohne sichere Vier-Fenster-Strecke erlaubt AE-58 eine eng begrenzte
  * Fortsetzung schwacher Periodizitaet; vorhandene sichere Strecken bleiben.
@@ -17,7 +18,7 @@ globalThis.ToneAnalysis = (() => { const exports = {};
  * bekommt ausschliesslich Mono-PCM und liefert Messwerte zurueck.
  */
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.MAX_F0_ANALYSIS_SAMPLE_RATE = exports.CONTOUR_EDGE_TRIM = exports.OCTAVE_RATIO = exports.F0_MIN_RELATIVE_RMS = exports.F0_MAX_STEP_SEMITONES = exports.F0_CONTINUATION_CORRELATION = exports.F0_MIN_CORRELATION = exports.F0_MAX_HZ = exports.F0_MIN_HZ = exports.F0_HOP_SECONDS = exports.F0_WINDOW_SECONDS = void 0;
+exports.OCTAVE_JUMP_SEMITONES = exports.MAX_F0_ANALYSIS_SAMPLE_RATE = exports.CONTOUR_EDGE_TRIM = exports.F0_OCTAVE_COST = exports.F0_OCTAVE_JUMP_COST = exports.F0_MAX_CANDIDATES = exports.F0_CANDIDATE_CORRELATION = exports.OCTAVE_RATIO = exports.F0_MIN_RELATIVE_RMS = exports.F0_MAX_STEP_SEMITONES = exports.F0_CONTINUATION_CORRELATION = exports.F0_MIN_CORRELATION = exports.F0_MAX_HZ = exports.F0_MIN_HZ = exports.F0_HOP_SECONDS = exports.F0_WINDOW_SECONDS = void 0;
 exports.downsampleForF0 = downsampleForF0;
 exports.autocorrF0 = autocorrF0;
 exports.voicedRuns = voicedRuns;
@@ -31,6 +32,7 @@ exports.konturBewegung = konturBewegung;
 exports.matchesTone = matchesTone;
 exports.matchesToneShape = matchesToneShape;
 exports.analyzeToneContour = analyzeToneContour;
+exports.measureFrames = measureFrames;
 exports.F0_WINDOW_SECONDS = 0.04;
 exports.F0_HOP_SECONDS = 0.01;
 exports.F0_MIN_HZ = 70;
@@ -41,6 +43,27 @@ exports.F0_CONTINUATION_CORRELATION = 0.18;
 exports.F0_MAX_STEP_SEMITONES = 2;
 exports.F0_MIN_RELATIVE_RMS = 0.08;
 exports.OCTAVE_RATIO = 1.8;
+/**
+ * Stetiger Tonhöhenpfad (17.10.2026): Je stimmhaftem Fenster zählen alle
+ * lokalen Korrelationsmaxima ab dieser Stärke als Kandidat, ein Viterbi-Pfad
+ * wählt die Folge mit hoher Korrelation UND kleinen Sprüngen (Verfahren wie
+ * Praats „To Pitch (ac)“: Oktavkosten und Oktavsprungkosten).
+ *
+ * WARUM: Bei einer periodischen Stimme korreliert auch die doppelte Periode
+ * fast perfekt. Das bisher genommene globale Maximum lag oft dort, und die
+ * Kurve sprang für einige Fenster auf die halbe Frequenz (มา: 211 → 107 →
+ * 216 Hz). An 400 Thai-Clips des Bestands: 262 Clips mit solchen Sprüngen,
+ * 1.172 insgesamt; mit dem Pfad 15 Clips, 16 Sprünge. Die Clip-Mediane
+ * blieben gleich (coral 186 Hz, onyx 89 Hz). Die bloße Wahl der kürzesten
+ * Periode (YIN-artig) wurde verworfen: Sie sprang am tiefen Ende fallender
+ * Töne nach OBEN und hätte 33 korrekt gesprochene Clips verworfen.
+ */
+exports.F0_CANDIDATE_CORRELATION = 0.45;
+exports.F0_MAX_CANDIDATES = 6;
+/** Kosten je Oktave Sprung zwischen zwei Fenstern (Praat-Vorgabe 0,35). */
+exports.F0_OCTAVE_JUMP_COST = 0.35;
+/** Leichte Bevorzugung höherer Kandidaten je Oktave (Praat-Vorgabe 0,01). */
+exports.F0_OCTAVE_COST = 0.01;
 exports.CONTOUR_EDGE_TRIM = 0.08;
 /**
  * Obergrenze nur fuer die Vorverarbeitung der App-Aufnahmen.
@@ -112,6 +135,8 @@ function autocorrF0(samples, sampleRate, recoverWeakVoicing = true) {
         frames.push({ t: start / sampleRate, start, rms, f0: 0 });
     }
     const candidates = new Map();
+    const pitchCandidates = new Map();
+    const correlations = new Float64Array(maxLag + 2);
     for (const frame of frames) {
         if (frame.rms < exports.F0_MIN_RELATIVE_RMS * maxRms)
             continue;
@@ -129,6 +154,7 @@ function autocorrF0(samples, sampleRate, recoverWeakVoicing = true) {
                 d2 += b * b;
             }
             const correlation = numerator / (Math.sqrt(d1 * d2) || 1);
+            correlations[lag] = correlation;
             if (correlation > best) {
                 best = correlation;
                 bestLag = lag;
@@ -137,9 +163,22 @@ function autocorrF0(samples, sampleRate, recoverWeakVoicing = true) {
         frame.correlation = best;
         if (best >= exports.F0_CONTINUATION_CORRELATION)
             candidates.set(frame, sampleRate / bestLag);
-        if (best >= exports.F0_MIN_CORRELATION)
+        if (best >= exports.F0_MIN_CORRELATION) {
             frame.f0 = sampleRate / bestLag;
+            const own = [];
+            for (let lag = minLag + 1; lag < maxLag; lag++) {
+                const r = correlations[lag];
+                if (r >= exports.F0_CANDIDATE_CORRELATION && r >= correlations[lag - 1] && r >= correlations[lag + 1]) {
+                    own.push({ hz: sampleRate / lag, correlation: r });
+                }
+            }
+            if (!own.some((candidate) => candidate.hz === frame.f0))
+                own.push({ hz: frame.f0, correlation: best });
+            own.sort((a, b) => b.correlation - a.correlation);
+            pitchCandidates.set(frame, own.slice(0, exports.F0_MAX_CANDIDATES));
+        }
     }
+    stetigerPfad(frames, pitchCandidates);
     // Short dead syllables can lose periodicity while their F0 falls smoothly.
     // Hysteresis preserves that continuation without accepting a whole low-r
     // noise track. No gaps, octave jumps, or isolated weak runs are bridged.
@@ -168,6 +207,54 @@ function autocorrF0(samples, sampleRate, recoverWeakVoicing = true) {
             frames[i].f0 = trio[1];
     }
     return frames;
+}
+/**
+ * Viterbi je stimmhaftem Zug: maximiert die Summe aus Kandidatenstärke und
+ * zieht je Fensterschritt die Sprungkosten ab. Ein sanfter Fall (fallender
+ * Ton, 10 Halbtöne über 200 ms) kostet je Schritt fast nichts, ein
+ * Oktavsprung 0,35 — mehr, als ein Kandidat an Korrelation gewinnen kann.
+ */
+function stetigerPfad(frames, pitchCandidates) {
+    const staerke = (candidate) => candidate.correlation + exports.F0_OCTAVE_COST * Math.log2(candidate.hz / exports.F0_MIN_HZ);
+    let i = 0;
+    while (i < frames.length) {
+        if (!frames[i].f0) {
+            i++;
+            continue;
+        }
+        let j = i;
+        while (j < frames.length && frames[j].f0)
+            j++;
+        const zug = frames.slice(i, j).map((frame) => pitchCandidates.get(frame) ?? [{ hz: frame.f0, correlation: frame.correlation ?? 0 }]);
+        let score = zug[0].map(staerke);
+        const zurueck = [];
+        for (let t = 1; t < zug.length; t++) {
+            const next = [];
+            const back = [];
+            for (const candidate of zug[t]) {
+                let bestScore = Number.NEGATIVE_INFINITY;
+                let bestIndex = 0;
+                zug[t - 1].forEach((previous, index) => {
+                    const value = score[index] - exports.F0_OCTAVE_JUMP_COST * Math.abs(Math.log2(candidate.hz / previous.hz));
+                    if (value > bestScore) {
+                        bestScore = value;
+                        bestIndex = index;
+                    }
+                });
+                next.push(bestScore + staerke(candidate));
+                back.push(bestIndex);
+            }
+            score = next;
+            zurueck.push(back);
+        }
+        let k = score.indexOf(Math.max(...score));
+        for (let t = zug.length - 1; t >= 0; t--) {
+            frames[i + t].f0 = zug[t][k].hz;
+            if (t > 0)
+                k = zurueck[t - 1][k];
+        }
+        i = j;
+    }
 }
 /**
  * Alle zusammenhaengenden stimmhaften Strecken, jede mindestens `minFrames` lang.
@@ -214,24 +301,32 @@ function longestRun(frames) {
     runs.sort((a, b) => b.length - a.length);
     return runs[0] && runs[0].length >= 4 ? runs[0] : null;
 }
+/** Ab diesem Abstand zum Nachbarfenster (10 ms) ist ein Wert ein Sprung, kein Tonverlauf. */
+exports.OCTAVE_JUMP_SEMITONES = 5;
 /**
  * Grobe Oktavkorrektur aus AE-31, bewusst nur ein Durchgang.
  *
  * Werte ueber Median * 1,8 werden einmal halbiert, Werte unter Median / 1,8
- * einmal verdoppelt. Die Eingabe wird dabei nicht veraendert. Das faengt den
- * dokumentierten Oktavsprung ab, macht die Autokorrelation aber nicht
- * fehlerfrei.
+ * einmal verdoppelt — SEIT 17.10.2026 nur noch, wenn der Wert auch gegen
+ * sein Nachbarfenster SPRINGT. Ein echter fallender Ton faellt im Bestand
+ * um bis zu 12 Halbtoene (กลั้น 242 → 121 Hz); sein tiefes Ende lag unter
+ * Median / 1,8 und wurde hochgeklappt, der Fall verschwand. Die Eingabe
+ * wird nicht veraendert.
  */
 function octaveCorrect(run) {
     if (run.length === 0)
         return [];
     const sorted = run.map((frame) => frame.f0).sort((a, b) => a - b);
     const median = sorted[Math.floor(sorted.length / 2)];
-    return run.map((frame) => {
+    const springt = (i) => {
+        const nachbar = run[i - 1] ?? run[i + 1];
+        return !nachbar || Math.abs(semitones(run[i].f0, nachbar.f0)) > exports.OCTAVE_JUMP_SEMITONES;
+    };
+    return run.map((frame, i) => {
         let f0 = frame.f0;
-        if (f0 > median * exports.OCTAVE_RATIO)
+        if (f0 > median * exports.OCTAVE_RATIO && springt(i))
             f0 /= 2;
-        else if (f0 < median / exports.OCTAVE_RATIO)
+        else if (f0 < median / exports.OCTAVE_RATIO && springt(i))
             f0 *= 2;
         return { ...frame, f0 };
     });
@@ -351,6 +446,14 @@ function matchesToneShape(tone, summary) {
 function analyzeToneContour(samples, sampleRate, referenceHz, recoverWeakVoicing = true) {
     const prepared = downsampleForF0(samples, sampleRate);
     const frames = autocorrF0(prepared.samples, prepared.sampleRate, recoverWeakVoicing);
+    return measureFrames(frames, sampleRate, prepared.sampleRate, referenceHz);
+}
+/**
+ * Zweiter Teil der Messpipeline: aus fertigen Fenstern die laengste Strecke,
+ * Referenz und Kontur. Getrennt, damit Werkzeuge (Ton-Gate-Bewertung) die
+ * Fenster gezielt veraendern und dieselbe Auswertung erneut laufen lassen.
+ */
+function measureFrames(frames, sampleRate, analysisSampleRate, referenceHz) {
     const voicedMs = frames.filter((frame) => frame.f0 > 0).length * 10;
     const run = longestRun(frames);
     if (!run) {
@@ -358,7 +461,7 @@ function analyzeToneContour(samples, sampleRate, referenceHz, recoverWeakVoicing
             status: 'unmeasurable',
             reason: 'no-voiced-run',
             inputSampleRate: sampleRate,
-            analysisSampleRate: prepared.sampleRate,
+            analysisSampleRate,
             frames,
             voicedMs,
         };
@@ -368,7 +471,7 @@ function analyzeToneContour(samples, sampleRate, referenceHz, recoverWeakVoicing
     return {
         status: 'measured',
         inputSampleRate: sampleRate,
-        analysisSampleRate: prepared.sampleRate,
+        analysisSampleRate,
         frames,
         span,
         voicedMs,

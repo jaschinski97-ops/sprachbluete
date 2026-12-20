@@ -70,6 +70,13 @@ export function zieleFuerBruecke(bridge: Lang | ForeignBridge): Lernziel[] {
  * (`de_to_es` auf englischer Oberfläche → `en_to_es`); gibt es die dort nicht
  * (die Zielsprache ist jetzt die App-Sprache selbst), das erste Ziel.
  */
+function fallbackDirectionForBridge(bridge: Lang | ForeignBridge, preferred?: LanguageCode | null): PairDirection {
+  const target = (preferred && preferred !== bridge ? preferred : null)
+    ?? LANGUAGE_CODES.find((code) => code !== bridge)
+    ?? LANGUAGE_CODES[0];
+  return `${bridge}_to_${target}` as PairDirection;
+}
+
 export function directionForBridge(bridge: Lang | ForeignBridge, direction: PairDirection): PairDirection {
   const goals = zieleFuerBruecke(bridge);
   const direkt = goals.find(goal => goal.direction === direction);
@@ -79,7 +86,7 @@ export function directionForBridge(bridge: Lang | ForeignBridge, direction: Pair
     const passend = goals.find(goal => goal.language === ziel);
     if (passend) return passend.direction;
   }
-  return goals[0].direction;
+  return goals[0]?.direction ?? fallbackDirectionForBridge(bridge, ziel);
 }
 
 const ALLE_ZIELE: readonly Lernziel[] = UI_LANGUAGES.flatMap((ui) => zieleFuerBruecke(ui as Lang | ForeignBridge));
@@ -121,7 +128,8 @@ export function defaultGoalDirection(
   const requested = chosen ?? profile?.review?.direction ?? null;
   if (requested) return directionForBridge(bridge, requested);
   const ziele = zieleFuerBruecke(bridge);
-  return (ziele.find(ziel => ziel.language === profile?.language && ziel.language !== bridge)
+  const passend = ziele.find(ziel => ziel.language === profile?.language && ziel.language !== bridge)
     ?? ziele.find(ziel => ziel.language !== bridge)
-    ?? ziele[0]).direction;
+    ?? ziele[0];
+  return passend?.direction ?? fallbackDirectionForBridge(bridge, profile?.language);
 }

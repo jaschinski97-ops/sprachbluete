@@ -413,7 +413,7 @@ class ContentPipeline {
       ...this.extraVocabulary,
       ...katalogWoerter,
       ...(stageState ? stageState.entries.filter((item) => item.kind === 'vocabulary').map((item) => item.document) : [])];
-    const toneSituationen = [
+    const toneSituationen = kontext?.situations ?? [
       ...shipped.entries.filter((item) => item.kind === 'situations').map((item) => item.document),
       ...(stageState ? stageState.entries.filter((item) => item.kind === 'situations').map((item) => item.document) : [])];
     entry.check = this.checkEntry(entry, media ? path.join(this.work, entry.asset) : undefined, toneWortschatz, toneSituationen);
@@ -522,9 +522,14 @@ class ContentPipeline {
     const budgetBytes = entries.reduce((sum, entry) => sum + shippingBytes(entry), 0);
     if (budgetBytes > BUDGET) throw Error(`Inhalt überschreitet das Budget von ${Math.round(BUDGET / 1024 / 1024)} MiB. Kein Teil wurde übernommen; Umfang ausdrücklich neu entscheiden.`);
     // Validate the entire set before changing any versioned files.
+    const vocabulary = [
+      ...this.extraVocabulary,
+      ...entries.filter((item) => item.kind === 'vocabulary').map((item) => item.document),
+    ];
+    const situations = entries.filter((item) => item.kind === 'situations').map((item) => item.document);
     const prepared = [];
     for (const entry of entries) {
-      assertDocument(entry.kind, entry.document, [...this.extraVocabulary, ...entries.filter(e => e.kind === 'vocabulary').map(e => e.document)]);
+      assertDocument(entry.kind, entry.document, vocabulary);
       if (entry.id !== entry.document.id) throw Error('Abweichende ID.');
       if (entry.asset && !/^[a-f0-9]{64}\.(mp3|png|jpeg|webp)$/.test(entry.asset)) throw Error('Unsicherer Assetpfad.');
       if (['audio', 'images'].includes(entry.kind) && !entry.asset) throw Error('Mediendatei fehlt.');
@@ -544,9 +549,7 @@ class ContentPipeline {
       delete entry.review;
       // 18.09.: Solltöne fürs Tor aus dem GEPLANTEN Gesamtbestand — dieselbe
       // Quelle wie assertDocument zwei Zeilen darüber.
-      const toneWortschatz = [...this.extraVocabulary, ...entries.filter((item) => item.kind === 'vocabulary').map((item) => item.document)];
-      const toneSituationen = entries.filter((item) => item.kind === 'situations').map((item) => item.document);
-      entry.check = this.checkEntry(entry, file, toneWortschatz, toneSituationen);
+      entry.check = this.checkEntry(entry, file, vocabulary, situations);
       prepared.push({ entry, bytes });
     }
     await fs.mkdir(assetDir, { recursive: true });

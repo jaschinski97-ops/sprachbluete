@@ -87,6 +87,24 @@ test('merkt geübte Kapitelschritte je Richtung und Kapitel, ohne Dubletten', as
   expect(await practisedSteps('th_to_de', 'market-A1', store)).toEqual([]);
 });
 
+test('verliert bei parallelem markStepPractised keine Schritte (L-11)', async () => {
+  const store = new MemoryDataStore();
+  await store.init();
+  const baseGet = store.get.bind(store);
+  store.get = async <T,>(collection: Parameters<typeof baseGet>[0], key: string): Promise<T | null> => {
+    const value = await baseGet<T>(collection, key);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    return value;
+  };
+  await Promise.all([
+    markStepPractised('de_to_th', 'market-A1', 'cards', store),
+    markStepPractised('de_to_th', 'market-A1', 'writing', store),
+    markStepPractised('de_to_th', 'market-A1', 'sentenceListening', store),
+  ]);
+  const saved = await practisedSteps('de_to_th', 'market-A1', store);
+  expect(saved.sort()).toEqual(['cards', 'sentenceListening', 'writing']);
+});
+
 test('unterscheidet Einstieg und Aufbau innerhalb einer sichtbaren Stufe', () => {
   expect(levelPartKey('A1')).toBe('level.partOne');
   expect(levelPartKey('A2')).toBe('level.partTwo');

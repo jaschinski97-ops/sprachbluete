@@ -542,4 +542,16 @@ describe('Der Auflöser: Clip bevorzugt, sonst TTS wie bisher', () => {
     await clearAudioClips(store, blobs);
     expect((await clipIndex(store)).size).toBe(0);
   });
+
+  it('D-22: entfernt ein abgelehntes pending-Promise aus dem Cache, sodass der nächste Aufruf erneut lädt', async () => {
+    const store = await freshStore();
+    const kaputterStore: DataStore = {
+      ...store,
+      getAll: jest.fn().mockRejectedValueOnce(new Error('DB kurz gesperrt')).mockResolvedValueOnce([]),
+    };
+    await expect(clipIndex(kaputterStore)).rejects.toThrow('DB kurz gesperrt');
+    const erholt = await clipIndex(kaputterStore);
+    expect(erholt.size).toBe(0);
+    expect(kaputterStore.getAll).toHaveBeenCalledTimes(2);
+  });
 });

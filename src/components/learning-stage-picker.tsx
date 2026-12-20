@@ -10,7 +10,7 @@ import { LEARNING_STAGES, STAGE_KEYS, type LearningStage } from '@/lib/learning-
 /** Anfänger · Fortgeschritten · Profi als Segment-Schalter (Lernen, Gespräch, Studio).
  *
  * Steuerbar von außen (`value`/`onChange`); `counts` zeigt optional die Anzahl Inhalte je Stufe unter dem Namen.
- * Barrierefrei als Radiogruppe: jedes Segment ist ein `radio` mit `selected`-Zustand und mindestens 44 px Höhe.
+ * Barrierefrei als Radiogruppe: jedes Segment ist ein `radio` mit `checked`-Zustand und mindestens 44 px Höhe.
  */
 export function LearningStagePicker({ value, onChange, disabled = false, counts }: {
   value: LearningStage;
@@ -30,7 +30,7 @@ export function LearningStagePicker({ value, onChange, disabled = false, counts 
             key={stage}
             accessibilityRole="radio"
             aria-checked={selected}
-            accessibilityState={{ selected, disabled }}
+            accessibilityState={{ checked: selected, disabled }}
             disabled={disabled}
             onPress={() => onChange(stage)}
             style={({ pressed }) => [

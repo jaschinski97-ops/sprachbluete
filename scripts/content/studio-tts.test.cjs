@@ -1,5 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const { EventEmitter } = require('node:events');
 const { Readable } = require('node:stream');
 const fs = require('node:fs/promises');
 const os = require('node:os');
@@ -15,16 +16,25 @@ function fakeRequest(body, headers = {}) {
     async *[Symbol.asyncIterator]() { for (const chunk of chunks) yield chunk; },
   };
 }
-function fakeResponse() {
+function fakeResponse({ writeResult = () => true } = {}) {
+  const emitter = new EventEmitter();
   const state = { statusCode: null, headers: null, body: [], ended: false, destroyed: false, headersSent: false };
   const res = {
     get headersSent() { return state.headersSent; },
+    get writableEnded() { return state.ended; },
+    get destroyed() { return state.destroyed; },
     state,
     writeHead(code, headers) { state.statusCode = code; state.headers = headers; state.headersSent = true; return res; },
-    write(chunk) { state.body.push(Buffer.from(chunk)); return true; },
+    write(chunk) {
+      state.body.push(Buffer.from(chunk));
+      return writeResult(chunk, state.body.length, res);
+    },
     end(chunk) { if (chunk) state.body.push(Buffer.from(chunk)); state.ended = true; },
-    destroy() { state.destroyed = true; },
-    once(_event, listener) { listener(); },
+    destroy() { state.destroyed = true; emitter.emit('close'); },
+    once(event, listener) { emitter.once(event, listener); return res; },
+    removeListener(event, listener) { emitter.removeListener(event, listener); return res; },
+    emit(event, ...args) { return emitter.emit(event, ...args); },
+    listenerCount(event) { return emitter.listenerCount(event); },
   };
   return res;
 }
@@ -237,4 +247,89 @@ test('Sprechanweisung: wird an OpenAI durchgereicht und ist auf 1000 Zeichen beg
   await handleTtsProxy(jsonRequest({ text: 'มา', instructions: 'x'.repeat(1001) }), zuLang, { ...base, openaiFetch });
   assert.equal(zuLang.state.statusCode, 400);
   assert.equal(calls.length, 2);
+});
+
+test('Backpressure: wartet auf drain und räumt close/error-Listener sauber ab', async () => {
+  const chunks = [Buffer.from('teil-1'), Buffer.from('teil-2')];
+  const openaiFetch = async () => ({
+    ok: true,
+    status: 200,
+    headers: { get: () => 'audio/mpeg' },
+    body: webStream(chunks),
+  });
+  const res = fakeResponse({
+    writeResult: (_chunk, count, target) => {
+      if (count === 1) {
+        setImmediate(() => target.emit('drain'));
+        return false;
+      }
+      return true;
+    },
+  });
+  await handleTtsProxy(jsonRequest({ text: 'hallo' }), res, { ...base, openaiFetch });
+  assert.equal(res.state.statusCode, 200);
+  assert.equal(res.state.ended, true);
+  assert.deepEqual(Buffer.concat(res.state.body), Buffer.concat(chunks));
+  assert.equal(res.listenerCount('drain'), 0);
+  assert.equal(res.listenerCount('close'), 0);
+  assert.equal(res.listenerCount('error'), 0);
+});
+
+test('Backpressure: Client-Abbruch (close) beendet Warten und cancelt Upstream', async () => {
+  let canceled = false;
+  let aborted = false;
+  let pulled = 0;
+  const body = new ReadableStream({
+    pull(controller) {
+      pulled += 1;
+      controller.enqueue(new Uint8Array(Buffer.from(`chunk-${pulled}`)));
+    },
+    cancel() {
+      canceled = true;
+    },
+  });
+  const openaiFetch = async (_url, init) => {
+    init.signal.addEventListener('abort', () => { aborted = true; });
+    return { ok: true, status: 200, headers: { get: () => 'audio/mpeg' }, body };
+  };
+  const res = fakeResponse({
+    writeResult: (_chunk, _count, target) => {
+      setImmediate(() => target.emit('close'));
+      return false;
+    },
+  });
+  await handleTtsProxy(jsonRequest({ text: 'hallo' }), res, { ...base, openaiFetch });
+  assert.equal(res.state.destroyed, true);
+  assert.equal(res.state.ended, false);
+  assert.equal(aborted, true);
+  assert.equal(canceled, true);
+  assert.equal(res.listenerCount('drain'), 0);
+  assert.equal(res.listenerCount('close'), 0);
+  assert.equal(res.listenerCount('error'), 0);
+});
+
+test('Backpressure: Schreibfehler (error) beendet Warten und cancelt Upstream', async () => {
+  let aborted = false;
+  let canceled = false;
+  const body = new ReadableStream({
+    pull(controller) { controller.enqueue(new Uint8Array(Buffer.from('chunk-err'))); },
+    cancel() { canceled = true; },
+  });
+  const openaiFetch = async (_url, init) => {
+    init.signal.addEventListener('abort', () => { aborted = true; });
+    return { ok: true, status: 200, headers: { get: () => 'audio/mpeg' }, body };
+  };
+  const res = fakeResponse({
+    writeResult: (_chunk, _count, target) => {
+      setImmediate(() => target.emit('error', new Error('EPIPE')));
+      return false;
+    },
+  });
+  await handleTtsProxy(jsonRequest({ text: 'hallo' }), res, { ...base, openaiFetch });
+  assert.equal(res.state.destroyed, true);
+  assert.equal(aborted, true);
+  assert.equal(canceled, true);
+  assert.equal(res.listenerCount('drain'), 0);
+  assert.equal(res.listenerCount('close'), 0);
+  assert.equal(res.listenerCount('error'), 0);
 });

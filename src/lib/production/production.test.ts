@@ -1,3 +1,5 @@
+import { FIXTURE_CATALOG, fixtureEntry } from '@/test-fixtures/fixture-catalog';
+import { setCurrentCatalog } from '../content/catalog-state';
 import { MemoryDataStore } from '../storage';
 
 import { bewertungFuerErgebnis, vergleicheProduktion } from './compare';
@@ -54,6 +56,11 @@ describe('vergleicheProduktion — Toleranzen', () => {
     expect(vergleicheProduktion('sà-wàt-dii', 'sà-wàt-dii', 'th').bewertung).toBe('exact');
     expect(bewertungFuerErgebnis('exact')).toBe(3);
   });
+
+  it('ignoriert Leerzeichen in der weichen Stufe auch für zh und ja (L-14)', () => {
+    expect(vergleicheProduktion('ni hao', 'nǐhǎo', 'zh').bewertung).toBe('accent');
+    expect(vergleicheProduktion('ko hi', 'kōhī', 'ja').bewertung).toBe('accent');
+  });
 });
 
 describe('zielSprache — welche Seite produziert wird', () => {
@@ -99,6 +106,39 @@ describe('produktionsAufgaben — Stoff je Richtung', () => {
     for (const aufgabe of aufgaben) {
       expect(aufgabe.art).toBe('wort');
       expect(aufgabe.bedeutung.length).toBeGreaterThan(0);
+    }
+  });
+
+  it('liefert für Japanisch Kana und Romaji über readingOf (L-13)', async () => {
+    const previous = FIXTURE_CATALOG;
+    setCurrentCatalog({
+      ...previous,
+      entries: [
+        fixtureEntry({
+          id: 'ja-taberu',
+          language: 'ja',
+          term: '食べる',
+          kana: 'たべる',
+          romanization: 'taberu',
+          german: 'essen',
+          translations: { de: 'essen' },
+          partOfSpeech: 'verb',
+          register: 'neutral',
+          isConcrete: true,
+          sourceVerified: false,
+          syllables: [],
+          generatedAt: 1,
+        }),
+      ],
+    });
+    try {
+      const store = new MemoryDataStore();
+      await store.init();
+      const aufgaben = await produktionsAufgaben({ direction: 'de_to_ja', store, seed: 1 });
+      expect(aufgaben).toHaveLength(1);
+      expect(aufgaben[0].roman).toBe('たべる · taberu');
+    } finally {
+      setCurrentCatalog(previous);
     }
   });
 });

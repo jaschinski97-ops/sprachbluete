@@ -141,10 +141,15 @@ export default function DashboardScreen() {
       if (nummer !== letzteWahl.current) return false;
       setLadeRichtung(null);
       setWahlRichtung(direction);
-      void chooseLanguage(sprache)
-        .then(() => setReviewSpot({ direction, mode: 'cards' }))
-        .catch(() => {});
-      return true;
+      try {
+        await chooseLanguage(sprache);
+        if (nummer === letzteWahl.current) {
+          await setReviewSpot({ direction, mode: 'path' });
+        }
+      } catch {
+        // Speicherfehler blockiert den Wechsel zur geladenen Sprache nicht.
+      }
+      return nummer === letzteWahl.current;
     },
     [chooseLanguage]
   );

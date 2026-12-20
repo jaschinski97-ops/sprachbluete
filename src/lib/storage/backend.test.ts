@@ -90,9 +90,9 @@ describe('SQLiteDataStore', () => {
   it('schreibt mit putMany innerhalb von transact, ohne eine zweite Transaktion zu öffnen', async () => {
     const store = await freshStore();
     await store.put('cards', 'alt', { reps: 1 });
-    await transact(store, async () => {
-      await store.clear('cards');
-      await store.putMany('cards', [{ id: 'neu', value: { reps: 2 } }]);
+    await transact(store, async (tx) => {
+      await tx.clear('cards');
+      await tx.putMany('cards', [{ id: 'neu', value: { reps: 2 } }]);
     });
     expect(await store.getEntries('cards')).toEqual([{ id: 'neu', value: { reps: 2 } }]);
   });
@@ -100,9 +100,9 @@ describe('SQLiteDataStore', () => {
   it('nimmt bei einem Fehler in transact auch das putMany zurück', async () => {
     const store = await freshStore();
     await store.put('cards', 'alt', { reps: 1 });
-    await expect(transact(store, async () => {
-      await store.clear('cards');
-      await store.putMany('cards', [{ id: 'neu', value: { reps: 2 } }]);
+    await expect(transact(store, async (tx) => {
+      await tx.clear('cards');
+      await tx.putMany('cards', [{ id: 'neu', value: { reps: 2 } }]);
       throw new Error('abgebrochen');
     })).rejects.toThrow('abgebrochen');
     expect(await store.getEntries('cards')).toEqual([{ id: 'alt', value: { reps: 1 } }]);
@@ -110,11 +110,70 @@ describe('SQLiteDataStore', () => {
 
   it('kann nach transact wieder eine eigene putMany-Transaktion öffnen', async () => {
     const store = await freshStore();
-    await transact(store, async () => {
-      await store.putMany('cards', [{ id: 'a', value: 1 }]);
+    await transact(store, async (tx) => {
+      await tx.putMany('cards', [{ id: 'a', value: 1 }]);
     });
     await store.putMany('cards', [{ id: 'b', value: 2 }]);
     expect((await store.getEntries('cards')).map((entry) => entry.id).sort()).toEqual(['a', 'b']);
+  });
+
+  it('serialisiert paralleles putMany/put/get gegen laufendes transact ohne in Rollback zu geraten (P-1)', async () => {
+    const store = await freshStore();
+    await store.put('cards', 'alt', { reps: 1 });
+
+    let releaseTx!: () => void;
+    let enteredTx!: () => void;
+    const txReady = new Promise<void>((resolve) => {
+      enteredTx = resolve;
+    });
+    const txGate = new Promise<void>((resolve) => {
+      releaseTx = resolve;
+    });
+
+    const failingTx = transact(store, async (tx) => {
+      await tx.put('cards', 'tx-only', { reps: 99 });
+      enteredTx();
+      await txGate;
+      throw new Error('rollback-test');
+    });
+
+    await txReady;
+
+    let readFinishedBeforeTx = false;
+    let writeFinishedBeforeTx = false;
+    const queuedRead = store.get('cards', 'tx-only').then((val) => {
+      readFinishedBeforeTx = true;
+      return val;
+    });
+    const queuedPutMany = store.putMany('cards', [{ id: 'outside-batch', value: { reps: 2 } }]).then(() => {
+      writeFinishedBeforeTx = true;
+    });
+    const queuedPut = store.put('cards', 'outside-single', { reps: 3 });
+
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(readFinishedBeforeTx).toBe(false);
+    expect(writeFinishedBeforeTx).toBe(false);
+
+    releaseTx();
+    await expect(failingTx).rejects.toThrow('rollback-test');
+    expect(await queuedRead).toBeNull();
+    await Promise.all([queuedPutMany, queuedPut]);
+
+    const entries = await store.getEntries('cards');
+    expect(entries.map((e) => e.id).sort()).toEqual(['alt', 'outside-batch', 'outside-single']);
+  });
+
+  it('lehnt Zugriffe auf das Transaktions-Handle nach Ende der Transaktion ab (P-1)', async () => {
+    const store = await freshStore();
+    let leaked!: Awaited<Parameters<typeof transact>[1]> extends (tx: infer T) => Promise<unknown> ? T : never;
+    await transact(store, async (tx) => {
+      leaked = tx;
+      await tx.put('cards', 'ok', { reps: 1 });
+    });
+    await expect(leaked.get('cards', 'ok')).rejects.toThrow(/abgeschlossen/);
+    await expect(leaked.put('cards', 'spaet', { reps: 2 })).rejects.toThrow(/abgeschlossen/);
+    await expect(leaked.putMany('cards', [])).rejects.toThrow(/abgeschlossen/);
   });
 
   it('spielt eine Sicherung ein (Karten, Protokoll, Lernweg)', async () => {

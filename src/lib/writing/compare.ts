@@ -93,7 +93,7 @@ const GERMAN_ARTICLES = ['der', 'die', 'das'] as const;
  * dasselbe (Französisch, 04.11.2026).
  */
 export function tidy(text: string): string {
-  return text.replace(/[’‘ʼ]/g, "'").replace(/\s+/g, ' ').trim();
+  return text.normalize('NFC').replace(/[’‘ʼ]/g, "'").replace(/\s+/g, ' ').trim();
 }
 
 /**
@@ -224,6 +224,10 @@ function protectedMistake(
   target: string,
   language: WritingLanguage
 ): MistakeKind {
+  const withoutCase = (text: string) => tidy(text).toLowerCase();
+  const sameWithoutCase = withoutCase(given) === withoutCase(target);
+  if (sameWithoutCase) return 'case';
+
   // Was „fast richtig“ heißt, sagt die Sprachdefinition; nur der deutsche
   // Fall (Umlaute/ß/Artikel) braucht die feinere Unterscheidung unten.
   const nearMiss = learningLanguage(language).nearMiss;
@@ -234,14 +238,10 @@ function protectedMistake(
   if (targetArticle && !givenArticle) return 'article-missing';
   if (targetArticle && givenArticle && givenArticle !== targetArticle) return 'article-wrong';
 
-  const withoutCase = (text: string) => tidy(text).toLowerCase();
-  if (withoutCase(given) !== withoutCase(target)) {
-    // Unterschied bleibt auch ohne Groß-/Kleinschreibung: dann sind es die
-    // Diakritika. ß zuerst, weil es die eindeutigere Meldung ist.
-    if (/ß/.test(target) !== /ß/.test(given)) return 'eszett';
-    return 'umlaut';
-  }
-  return 'case';
+  // Unterschied bleibt auch ohne Groß-/Kleinschreibung: dann sind es die
+  // Diakritika. ß zuerst, weil es die eindeutigere Meldung ist.
+  if (/ß/.test(target) !== /ß/.test(given)) return 'eszett';
+  return 'umlaut';
 }
 
 export type CompareOptions = {

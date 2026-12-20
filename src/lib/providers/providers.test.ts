@@ -431,6 +431,38 @@ describe('Textanbieter: Antworten lesen', () => {
     // Ein Tippfehler mit Schraegstrich darf keine fremde Adresse bauen.
     expect(geminiEndpoint('../../etwas', 'generateContent')).toContain('..%2F..%2Fetwas');
   });
+
+  it('D-25: behält 0 Output-Tokens bei Gemini und nennt bei lokalen Fehlern den richtigen Anbieter', async () => {
+    const mitNull = parseGeminiText(
+      {
+        candidates: [{ content: { parts: [{ text: 'ok' }] } }],
+        usageMetadata: { promptTokenCount: 12, candidatesTokenCount: 0, thoughtsTokenCount: 0 },
+      },
+      'gemini-test'
+    );
+    expect(mitNull.usage).toEqual({ inputTokens: 12, outputTokens: 0 });
+
+    const ohneOutput = parseGeminiText(
+      {
+        candidates: [{ content: { parts: [{ text: 'ok' }] } }],
+        usageMetadata: { promptTokenCount: 12 },
+      },
+      'gemini-test'
+    );
+    expect(ohneOutput.usage).toBeUndefined();
+
+    const originalFetch = global.fetch;
+    global.fetch = jest.fn(async () => ({
+      ok: true,
+      json: async () => ({ choices: [{ message: { content: '' }, finish_reason: 'stop' }] }),
+    }) as Response);
+    try {
+      const lokal = createTextClient('local-qwen', '', 'qwen');
+      await expect(lokal.complete({ system: 's', user: 'u', maxTokens: 10 })).rejects.toThrow(/local-qwen/);
+    } finally {
+      global.fetch = originalFetch;
+    }
+  });
 });
 
 describe('Bildanbieter: Antworten lesen', () => {

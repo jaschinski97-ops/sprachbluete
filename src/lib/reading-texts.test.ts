@@ -3,6 +3,7 @@ import { VOCABULARY_TH } from '@/test-fixtures/legacy-vocabulary';
 
 import {
   lesestoffeFuerRichtung,
+  poolWoerterDerSzene,
   tokenisiereFuerAntippen,
   verstaendnisFragen,
 } from './reading-texts';
@@ -64,6 +65,29 @@ describe('tokenisiereFuerAntippen — Wörter antippen', () => {
     expect(tippbar).toHaveLength(1);
     expect(tippbar[0].text.startsWith('Coffee')).toBe(true);
   });
+
+  it('trennt Apostrophe in tokenisiereFuerAntippen und poolWoerterDerSzene konsistent (L-5)', () => {
+    const pool = [
+      { id: 'eau', term: 'eau', language: 'fr', romanization: '', german: 'Wasser', partOfSpeech: 'noun', syllables: [] },
+    ] as never[];
+    const text = "l'eau, d’eau, cʼeau";
+    const tokens = tokenisiereFuerAntippen(text, pool, true);
+    expect(tokens.map((token) => token.text).join('')).toBe(text);
+    expect(tokens.filter((token) => token.entry?.id === 'eau')).toHaveLength(3);
+    const situation = szene({
+      direction: 'de_to_fr' as never,
+      scriptTurns: [{ speaker: 'learner', thai: text, roman: '', german: 'Wasser' }],
+    });
+    expect(poolWoerterDerSzene(situation, pool, true).map((entry) => entry.id)).toEqual(['eau']);
+  });
+
+  it('zeigt für Japanisch Kana und Romaji über readingOf (L-13)', () => {
+    const ja = { id: 'taberu', term: '食べる', kana: 'たべる', romanization: 'taberu', language: 'ja', german: 'essen', partOfSpeech: 'verb', syllables: [] } as never;
+    const tokens = tokenisiereFuerAntippen('食べる', [ja], false);
+    expect(tokens.find((token) => token.entry)?.entry?.roman).toBe('たべる · taberu');
+    const latinTokens = tokenisiereFuerAntippen('食べる', [ja], true);
+    expect(latinTokens.find((token) => token.entry)?.entry?.roman).toBe('たべる · taberu');
+  });
 });
 
 describe('verstaendnisFragen — mechanisch aus der Szene', () => {
@@ -88,6 +112,21 @@ describe('verstaendnisFragen — mechanisch aus der Szene', () => {
     const basis = szene();
     const duenn = szene({ scriptTurns: [basis.scriptTurns[0]] });
     expect(verstaendnisFragen(duenn, 7)).toEqual([]);
+  });
+
+  it('dedupliziert identische Zeilen in den Antwortoptionen (L-15)', () => {
+    const doppelt = szene({
+      scriptTurns: [
+        { speaker: 'partner', thai: 'Ja', roman: '', german: 'Ja' },
+        { speaker: 'learner', thai: 'Ja', roman: '', german: 'Ja' },
+        { speaker: 'partner', thai: 'Nein', roman: '', german: 'Nein' },
+        { speaker: 'learner', thai: 'Danke', roman: '', german: 'Danke' },
+      ],
+    });
+    const fragen = verstaendnisFragen(doppelt, 7, 4);
+    for (const frage of fragen.filter((item) => item.art === 'bedeutung')) {
+      expect(new Set(frage.optionen).size).toBe(frage.optionen.length);
+    }
   });
 });
 

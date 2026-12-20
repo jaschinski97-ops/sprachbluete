@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, TextInput, View } from 'react-native';
 
 import { ENTER_PRUEFT } from './sentence-input';
@@ -73,6 +73,30 @@ export function ProductionRunner({
   stage?: LearningStage;
   onExit: () => void;
 }) {
+  const [round, setRound] = useState(0);
+  const newRound = useCallback(() => setRound((value) => value + 1), []);
+  return (
+    <ProductionRound
+      key={`${direction}:${stage ?? ''}:${round}`}
+      direction={direction}
+      stage={stage}
+      onNewRound={newRound}
+      onExit={onExit}
+    />
+  );
+}
+
+function ProductionRound({
+  direction,
+  stage,
+  onNewRound,
+  onExit,
+}: {
+  direction: PairDirection;
+  stage?: LearningStage;
+  onNewRound: () => void;
+  onExit: () => void;
+}) {
   const { t, languageName } = useLocale();
   const colors = useTheme();
   const sprache = targetLanguageOf(direction);
@@ -92,32 +116,39 @@ export function ProductionRunner({
   const [erkennungsFehler, setErkennungsFehler] = useState<ErkennungsFehler | null>(null);
   const [falschBewertung, setFalschBewertung] = useState<Rating | null>(null);
 
-  // Runde laden (Start und „Neue Runde“).
-  const laden = useCallback(() => {
-    setAufgaben(null);
-    setLoadError(null);
-    setIndex(0);
+  const loadGen = useRef(0);
+  const recGen = useRef(0);
+  const hoertRef = useRef(false);
+  const closedTaskKeyRef = useRef<string | null>(null);
+  const selbstOffenTaskKeyRef = useRef<string | null>(null);
+  const ratedTaskKeyRef = useRef<string | null>(null);
+  const advancedFromRef = useRef<number | null>(null);
+
+  // Runde laden; bei Richtungs-/Stufenwechsel oder Unmount veraltete Antworten und laufende Erkennung verwerfen.
+  useEffect(() => {
+    const loadRef = loadGen;
+    const recRef = recGen;
+    const listeningRef = hoertRef;
+    const gen = ++loadRef.current;
     produktionsAufgaben({ direction, stage })
-      .then((aufgaben) => {
-        setAufgaben(aufgaben.length > 0 ? aufgaben : []);
+      .then((items) => {
+        if (gen !== loadRef.current) return;
+        setAufgaben(items.length > 0 ? items : []);
       })
-      .catch((e) => setLoadError(e instanceof Error ? e.message : String(e)));
+      .catch((e) => {
+        if (gen !== loadRef.current) return;
+        setLoadError(e instanceof Error ? e.message : String(e));
+      });
+    return () => {
+      loadRef.current += 1;
+      recRef.current += 1;
+      listeningRef.current = false;
+      void stopPronunciation();
+    };
   }, [direction, stage]);
 
-  useEffect(() => {
-    laden();
-    return () => void stopPronunciation();
-  }, [laden]);
-
   const aufgabe = aufgaben && aufgaben.length > 0 ? aufgaben[index] : null;
-
-  // Bei jeder neuen Aufgabe Eingabe und Ergebnis zurücksetzen.
-  useEffect(() => {
-    setEingabe('');
-    setErgebnis(null);
-    setSelbstOffen(false);
-    setFalschBewertung(null);
-  }, [index]);
+  const taskKey = aufgabe ? `${index}:${aufgabe.id}` : null;
 
   /** Schreibt die Karte mit der Bewertung fort — der Kern von „fließt ein“. */
   const schreiben = useCallback(
@@ -139,35 +170,85 @@ export function ProductionRunner({
   // sofort in die Karte geschrieben. Bei „falsch“ entscheidet die lernende Person selbst (Knöpfe unter dem Ergebnis).
   const pruefen = useCallback(
     (text: string) => {
-      if (!aufgabe || text.trim().length === 0) return;
-      const ergebnis = vergleicheProduktion(text, aufgabe.ziel, sprache);
-      setErgebnis(ergebnis);
-      const rating = bewertungFuerErgebnis(ergebnis.bewertung);
-      if (rating) void schreiben(rating);
-      else setFalschBewertung(null);
+      if (
+        !aufgabe ||
+        !taskKey ||
+        text.trim().length === 0 ||
+        ergebnis !== null ||
+        selbstOffen ||
+        closedTaskKeyRef.current === taskKey ||
+        selbstOffenTaskKeyRef.current === taskKey ||
+        ratedTaskKeyRef.current === taskKey
+      ) {
+        return;
+      }
+      recGen.current += 1;
+      hoertRef.current = false;
+      setHoert(false);
+      closedTaskKeyRef.current = taskKey;
+      const nextErgebnis = vergleicheProduktion(text, aufgabe.ziel, sprache);
+      setErgebnis(nextErgebnis);
+      const rating = bewertungFuerErgebnis(nextErgebnis.bewertung);
+      if (rating) {
+        ratedTaskKeyRef.current = taskKey;
+        void schreiben(rating);
+      } else {
+        setFalschBewertung(null);
+      }
     },
-    [aufgabe, sprache, schreiben]
+    [aufgabe, taskKey, ergebnis, selbstOffen, sprache, schreiben]
   );
 
   // Sprechen: Der erkannte Text läuft durch denselben Vergleich wie getippter; `hoert` zeigt die laufende Aufnahme.
   const sprechenStarten = useCallback(() => {
-    if (!naht.erkennen) return;
+    if (
+      !naht.erkennen ||
+      !taskKey ||
+      hoertRef.current ||
+      ergebnis !== null ||
+      selbstOffen ||
+      closedTaskKeyRef.current === taskKey ||
+      selbstOffenTaskKeyRef.current === taskKey ||
+      ratedTaskKeyRef.current === taskKey
+    ) {
+      return;
+    }
+    hoertRef.current = true;
+    setHoert(true);
     setErkennungsFehler(null);
+    const gen = ++recGen.current;
     void (async () => {
-      const text = await naht.erkennen!({
-        language: erkennungsLocale(sprache),
-        onHoeren: setHoert,
-        onFehler: setErkennungsFehler,
-        ...(aufgabe ? { hinweise: [aufgabe.ziel] } : {}),
-      });
-      if (text) pruefen(text);
-      else setHoert(false);
+      try {
+        const text = await naht.erkennen!({
+          language: erkennungsLocale(sprache),
+          onHoeren: (listening) => {
+            if (gen !== recGen.current) return;
+            hoertRef.current = listening;
+            setHoert(listening);
+          },
+          onFehler: (grund) => {
+            if (gen !== recGen.current) return;
+            setErkennungsFehler(grund);
+          },
+          ...(aufgabe ? { hinweise: [aufgabe.ziel] } : {}),
+        });
+        if (gen !== recGen.current) return;
+        hoertRef.current = false;
+        setHoert(false);
+        if (text) pruefen(text);
+      } catch {
+        if (gen !== recGen.current) return;
+        hoertRef.current = false;
+        setHoert(false);
+        setErkennungsFehler('nichts');
+      }
     })();
-  }, [naht, sprache, pruefen, aufgabe]);
+  }, [naht, taskKey, ergebnis, selbstOffen, sprache, pruefen, aufgabe]);
 
   /** Musterlösung abspielen — nach der Antwort oder für die Selbstbewertung. */
   const musterAbspielen = useCallback(() => {
     if (!aufgabe) return;
+    const gen = loadGen.current;
     void (async () => {
       try {
         const request = {
@@ -176,6 +257,7 @@ export function ProductionRunner({
           purpose: 'vocabulary' as const,
         };
         if (!await hasPronunciationClip(request) && await isLanguageAvailable(sprache) === false) return;
+        if (gen !== loadGen.current) return;
         await playPronunciationWithStatus(request);
       } catch {
         // Ohne Ton bleibt die Lösung sichtbar.
@@ -183,11 +265,20 @@ export function ProductionRunner({
     })();
   }, [aufgabe, sprache]);
 
-  // Zur nächsten Aufgabe; das Zurücksetzen von Eingabe und Ergebnis übernimmt der Effekt auf `index`.
+  // Zur nächsten Aufgabe; Eingabe, Ergebnis und laufende Erkennung synchron zurücksetzen.
   const weiter = useCallback(() => {
+    if (advancedFromRef.current === index) return;
+    advancedFromRef.current = index;
+    recGen.current += 1;
+    hoertRef.current = false;
+    setHoert(false);
     setErkennungsFehler(null);
+    setEingabe('');
+    setErgebnis(null);
+    setSelbstOffen(false);
+    setFalschBewertung(null);
     setIndex((value) => value + 1);
-  }, []);
+  }, [index]);
 
   if (loadError) {
     return (
@@ -210,7 +301,7 @@ export function ProductionRunner({
         <ThemedText type="smallBold">{t('production.done')}</ThemedText>
         <ThemedText type="small" themeColor="textSecondary">{t('production.doneNote')}</ThemedText>
         <View style={styles.actions}>
-          <ThemedButton label={t('drill.newRound')} onPress={laden} />
+          <ThemedButton label={t('drill.newRound')} onPress={onNewRound} />
           <ThemedButton label={t('common.back')} onPress={onExit} />
         </View>
       </ThemedView>;
@@ -273,7 +364,7 @@ export function ProductionRunner({
             <TextInput
               value={eingabe}
               onChangeText={setEingabe}
-              onSubmitEditing={() => { if (eingabe.trim()) pruefen(eingabe); }}
+              onSubmitEditing={() => { if (eingabe.trim() && ergebnis === null && !selbstOffen) pruefen(eingabe); }}
               {...ENTER_PRUEFT}
               multiline
               accessibilityLabel={t('production.inputA11y')}
@@ -285,11 +376,28 @@ export function ProductionRunner({
               {naht.verfuegbar ? (
                 <ThemedButton
                   label={hoert ? t('production.listening') : t('production.speakA11y')}
+                  disabled={hoert}
                   onPress={sprechenStarten}
                 />
               ) : null}
               <Pressable
-                onPress={() => setSelbstOffen(true)}
+                onPress={() => {
+                  if (
+                    !taskKey ||
+                    ergebnis !== null ||
+                    selbstOffen ||
+                    closedTaskKeyRef.current === taskKey ||
+                    selbstOffenTaskKeyRef.current === taskKey ||
+                    ratedTaskKeyRef.current === taskKey
+                  ) {
+                    return;
+                  }
+                  recGen.current += 1;
+                  hoertRef.current = false;
+                  setHoert(false);
+                  selbstOffenTaskKeyRef.current = taskKey;
+                  setSelbstOffen(true);
+                }}
                 accessibilityRole="button"
                 accessibilityLabel={t('production.selfRate')}
                 style={({ pressed }) => [styles.tapTarget, pressed && styles.pressed]}>
@@ -340,6 +448,8 @@ export function ProductionRunner({
                   <Pressable
                     key={rating}
                     onPress={() => {
+                      if (!taskKey || ratedTaskKeyRef.current === taskKey) return;
+                      ratedTaskKeyRef.current = taskKey;
                       setFalschBewertung(rating);
                       void schreiben(rating);
                     }}
@@ -386,6 +496,8 @@ export function ProductionRunner({
                 <Pressable
                   key={rating}
                   onPress={() => {
+                    if (!taskKey || ratedTaskKeyRef.current === taskKey) return;
+                    ratedTaskKeyRef.current = taskKey;
                     // Die Lösung stand schon da; ein „✓ Genau richtig“ wäre
                     // hier erfunden — die Bewertung ist die eigene.
                     void schreiben(rating);

@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
 
 import type { MicrophoneCaptureController } from '@/lib/speaking/microphone-capture';
@@ -31,7 +32,10 @@ import { useMicrophoneCapture } from './use-microphone-capture';
 let current: MicrophoneCaptureController | null = null;
 
 function Harness({ maxDurationMs = 4_000, allowPlayback = false }: { maxDurationMs?: number; allowPlayback?: boolean }) {
-  current = useMicrophoneCapture({ maxDurationMs, allowPlayback });
+  const value = useMicrophoneCapture({ maxDurationMs, allowPlayback });
+  useEffect(() => {
+    current = value;
+  });
   return null;
 }
 
@@ -207,6 +211,121 @@ describe('nativer Mikrofon-Lebenszyklus', () => {
     expect(mockStream.stop).toHaveBeenCalled();
     expect(controller().lastCapture?.reachedLimit).toBe(true);
     expect(controller().isRecording).toBe(false);
+
+    await act(async () => {
+      renderer.unmount();
+    });
+  });
+
+  it('S-7: ein abgebrochenes altes start() stoppt nach Neustart nie den neuen Lauf', async () => {
+    let resolveFirst!: () => void;
+    let resolveSecond!: () => void;
+    const events: string[] = [];
+    mockStream.start
+      .mockImplementationOnce(() => {
+        events.push('start-1');
+        return new Promise<void>((resolve) => {
+          resolveFirst = resolve;
+        });
+      })
+      .mockImplementationOnce(() => {
+        events.push('start-2');
+        return new Promise<void>((resolve) => {
+          resolveSecond = resolve;
+        });
+      });
+    mockStream.stop.mockImplementation(() => {
+      events.push('stop');
+    });
+
+    let renderer!: TestRenderer.ReactTestRenderer;
+    await act(async () => {
+      renderer = TestRenderer.create(<Harness />);
+    });
+
+    let firstPromise!: Promise<boolean>;
+    let secondPromise!: Promise<boolean>;
+    await act(async () => {
+      firstPromise = controller().start();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(events).toEqual(['start-1']);
+
+    await act(async () => {
+      controller().cancel();
+      secondPromise = controller().start();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    // Zweiter Start wartet in der Serialisierung auf das Ende des ersten.
+    expect(events).toEqual(['start-1', 'stop']);
+
+    let firstResult = true;
+    let secondResult = false;
+    await act(async () => {
+      resolveFirst();
+      firstResult = await firstPromise;
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(firstResult).toBe(false);
+    // Erst nachdem Lauf 1 sauber aufgeräumt hat, startet Lauf 2.
+    expect(events).toEqual(['start-1', 'stop', 'stop', 'start-2']);
+
+    await act(async () => {
+      resolveSecond();
+      secondResult = await secondPromise;
+    });
+    expect(secondResult).toBe(true);
+    expect(controller().isRecording).toBe(true);
+    expect(events).toEqual(['start-1', 'stop', 'stop', 'start-2']);
+
+    await act(async () => {
+      renderer.unmount();
+    });
+  });
+
+  it('S-7: ein Fehler im veralteten start() ueberschreibt den neuen Lauf nicht', async () => {
+    let rejectFirst!: (err: Error) => void;
+    let resolveSecond!: () => void;
+    mockStream.start
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((_resolve, reject) => {
+            rejectFirst = reject;
+          })
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            resolveSecond = resolve;
+          })
+      );
+
+    let renderer!: TestRenderer.ReactTestRenderer;
+    await act(async () => {
+      renderer = TestRenderer.create(<Harness />);
+    });
+
+    let firstPromise!: Promise<boolean>;
+    let secondPromise!: Promise<boolean>;
+    await act(async () => {
+      firstPromise = controller().start();
+      await Promise.resolve();
+      await Promise.resolve();
+      controller().cancel();
+      secondPromise = controller().start();
+      rejectFirst(new Error('late failure'));
+      expect(await firstPromise).toBe(false);
+      await Promise.resolve();
+      await Promise.resolve();
+      resolveSecond();
+      expect(await secondPromise).toBe(true);
+    });
+
+    expect(controller().isRecording).toBe(true);
+    expect(controller().error).toBeNull();
 
     await act(async () => {
       renderer.unmount();

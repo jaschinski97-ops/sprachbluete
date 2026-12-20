@@ -23,13 +23,26 @@
 
 import type { PackExtractor, NativeZipModule } from './extractor';
 
+let extractQueue: Promise<void> = Promise.resolve();
+
+function enqueueExtract(task: () => Promise<void>): Promise<void> {
+  const run = extractQueue.then(task, task);
+  // Ein Fehler darf die Queue für nachfolgende Extraktionen nicht blockieren.
+  extractQueue = run.catch(() => {});
+  return run;
+}
+
 export function createNativeExtractor(zip: NativeZipModule): PackExtractor {
   return {
-    async extract(zipUri: string, destDirUri: string) {
-      // react-native-zip-archive entpackt nach dem Zielordner (legt ihn auf
-      // Android selbst an) und liefert den Pfad zurueck. Fehler werden
-      // durchgereicht — der Downloader raeumt das halbe Ziel weg.
-      await zip.unzip(zipUri, destDirUri);
+    extract(zipUri: string, destDirUri: string) {
+      // RNZipArchive.mm teilt self.cancelled/self.progress über alle Aufrufe:
+      // parallele Entpackungen (mehrere Sprachen) werden hier strikt serialisiert.
+      return enqueueExtract(async () => {
+        // react-native-zip-archive entpackt nach dem Zielordner und liefert den
+        // Pfad zurueck. Fehler werden durchgereicht — der Downloader raeumt den
+        // Staging-Ordner weg.
+        await zip.unzip(zipUri, destDirUri);
+      });
     },
   };
 }

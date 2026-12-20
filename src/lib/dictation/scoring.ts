@@ -74,7 +74,7 @@ export type DictationScore = {
 
 /** Leerraum vereinheitlichen — derselbe erste Schritt wie überall im Vergleich. */
 export function tidyDictation(text: string): string {
-  return text.replace(/\s+/g, ' ').trim();
+  return text.normalize('NFC').replace(/\s+/g, ' ').trim();
 }
 
 /**
@@ -94,7 +94,8 @@ export function stripLatinDiacritics(word: string): string {
 
 /** Normalisiert einen Einzel-Token: Interpunktion weg, ß ≡ ss, case je nach Sprache. */
 function normalizeToken(raw: string, config: DictationLanguageConfig): string {
-  let norm = config.ignorePunctuation ? raw.replace(PUNCTUATION, '') : raw;
+  const nfc = raw.normalize('NFC');
+  let norm = config.ignorePunctuation ? nfc.replace(PUNCTUATION, '') : nfc;
   if (config.eszettEquivalence) norm = norm.replace(/ß/gu, 'ss').replace(/ẞ/gu, 'SS');
   if (config.foldCase) norm = norm.toLowerCase();
   return norm;
@@ -222,16 +223,18 @@ function latinWordWindow(norm: string, config: DictationLanguageConfig): number 
 }
 
 function latinCost(a: string, b: string, config: DictationLanguageConfig): number {
-  if (a === b) return 0;
+  const na = a.normalize('NFC');
+  const nb = b.normalize('NFC');
+  if (na === nb) return 0;
   // Geschützte Groß-/Kleinschreibung (Sprachen ohne case-folding, also
   // Deutsch): „Essen" für „essen" ist kein Ausrutscher — im Deutschen tragen
   // Nomen den Großbuchstaben (dieselbe Regel wie im freien Schreiben).
-  if (!config.foldCase && a.toLowerCase() === b.toLowerCase()) return 1;
+  if (!config.foldCase && na.toLowerCase() === nb.toLowerCase()) return 1;
   // Geschützte Diakritika: Wer strikt ist, lässt ein Wort, dessen einzige
   // Abweichung ein Akzent/Umlaut ist, NICHT durch das Fenster gehen —
   // „hablo" für „habló" ist im Spanischen die Aufgabe, kein Ausrutscher.
-  if (config.strictDiacritics && stripLatinDiacritics(a) === stripLatinDiacritics(b)) return 1;
-  if (editDistance(a, b) <= latinWordWindow(b, config)) return 0.5;
+  if (config.strictDiacritics && stripLatinDiacritics(na) === stripLatinDiacritics(nb)) return 1;
+  if (editDistance(na, nb) <= latinWordWindow(nb, config)) return 0.5;
   return 1;
 }
 
@@ -298,19 +301,31 @@ function thaiDiacriticScore(
 
 /* ---------- Diff ---------- */
 
+const CLOSING_PUNCT = /^[.,!?;:)\]}»›”’]/u;
+
 /** Verbindet gleichartige Nachbar-Ops zu Anzeige-Stücken, damit ein ganzes Wort nicht zeichenweise auseinanderfällt. */
 function mergeOps(
   ops: Op[],
   rawOf: (kind: 'a' | 'b', index: number) => string,
-  statusOf: (op: Op) => DictationDiffStatus
+  statusOf: (op: Op) => DictationDiffStatus,
+  spaced = false
 ): DictationDiffToken[] {
   const tokens: DictationDiffToken[] = [];
+  let hasVisible = false;
   for (const op of ops) {
     const status = statusOf(op);
     const text = op.kind === 'extra' ? rawOf('a', op.a) : rawOf('b', op.b);
     const last = tokens[tokens.length - 1];
-    if (last && last.status === status) last.text += text;
-    else tokens.push({ text, status });
+    const needsSpace = spaced && !CLOSING_PUNCT.test(text);
+    if (last && last.status === status && !(spaced && last.text === ' ')) {
+      last.text += (needsSpace ? ' ' : '') + text;
+    } else {
+      if (status !== 'extra' && hasVisible && needsSpace) {
+        tokens.push({ text: ' ', status: 'match' });
+      }
+      tokens.push({ text, status });
+    }
+    if (status !== 'extra') hasVisible = true;
   }
   return tokens;
 }
@@ -428,7 +443,8 @@ export function scoreDictation(
     (side, index) =>
       side === 'a' ? inputTokens[index].raw : targetTokens[index].raw,
     (op) =>
-      op.kind === 'extra' ? 'extra' : op.kind === 'missing' ? 'missing' : op.kind === 'equal' ? 'match' : 'typo'
+      op.kind === 'extra' ? 'extra' : op.kind === 'missing' ? 'missing' : op.kind === 'equal' ? 'match' : 'typo',
+    config.script === 'latin'
   );
 
   const exact = normalizedWhole(inputTokens, config) === normalizedWhole(targetTokens, config);

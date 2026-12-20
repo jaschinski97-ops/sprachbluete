@@ -147,4 +147,16 @@ describe('Was beim Vergleich geschützt bleibt', () => {
   it('behält für Thai die Nulltoleranz', () => {
     expect(typoTolerance('สวัสดี', 'th')).toBe(0);
   });
+
+  it('normalisiert NFD- und NFC-Eingaben in tidy() identisch (L-3)', () => {
+    expect(compareWriting('me\u0301dico', { language: 'es', targets: ['médico'] }).exact).toBe(true);
+    expect(compareWriting('médico', { language: 'es', targets: ['me\u0301dico'] }).exact).toBe(true);
+    expect(compareWriting('schon', { language: 'de', targets: ['scho\u0308n'] }).mistake).toBe('umlaut');
+  });
+
+  it('meldet bei Groß-/Kleinschreibungsfehlern in Akzentsprachen case statt accent (L-9)', () => {
+    expect(compareWriting('españa', { language: 'es', targets: ['España'] }).mistake).toBe('case');
+    expect(compareWriting('mEdico', { language: 'es', targets: ['medico'] }).mistake).toBe('case');
+    expect(compareWriting('paris', { language: 'fr', targets: ['Paris'] }).mistake).toBe('case');
+  });
 });

@@ -42,12 +42,17 @@ export function invalidateClipIndex(): void {
 export async function clipIndex(store?: DataStore): Promise<Map<string, string>> {
   if (index) return index;
   if (!pending) {
-    pending = (async () => {
+    let current: Promise<Map<string, string>> | null = null;
+    current = (async () => {
       const db = store ?? (await getStore());
       const built = await buildIndex(db);
-      index = built;
+      if (current && pending === current) index = built;
       return built;
     })();
+    pending = current;
+    current.catch(() => {
+      if (current && pending === current) pending = null;
+    });
   }
   return pending;
 }

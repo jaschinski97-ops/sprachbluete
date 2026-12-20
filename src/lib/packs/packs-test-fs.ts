@@ -18,7 +18,7 @@ export type MockDownload = Buffer | Error;
 export type MockFileSystem = {
   File: typeof MockFile;
   Directory: typeof MockDirectory;
-  Paths: { document: MockDirectory };
+  Paths: { document: MockDirectory; cache: MockDirectory };
   createDownloadTask: (url: string, destination: MockFile, options?: MockDownloadTaskOptions) => MockDownloadTask;
   __reset(): void;
   __seedFile(path: string, content: string | Buffer): void;
@@ -60,7 +60,7 @@ function asPath(part: string | MockFile | MockDirectory): string {
 }
 
 export class MockFile {
-  readonly uri: string;
+  uri: string;
   constructor(...uris: (string | MockFile | MockDirectory)[]) {
     this.uri = normalize(uris.map(asPath).join('/'));
   }
@@ -105,13 +105,26 @@ export class MockFile {
     state.files.set(this.uri, Buffer.from(content));
     state.dirs.add(parentOf(this.uri));
   }
+  async move(destination: MockFile | MockDirectory, options?: { overwrite?: boolean }): Promise<void> {
+    const content = state.files.get(this.uri);
+    if (content === undefined) throw Error(`Datei fehlt (Test-FS): ${this.uri}`);
+    const targetUri = destination instanceof MockDirectory ? normalize(`${destination.uri}/${this.name}`) : destination.uri;
+    if (state.files.has(targetUri)) {
+      if (!options?.overwrite) throw Error(`Ziel existiert bereits (Test-FS): ${targetUri}`);
+      state.files.delete(targetUri);
+    }
+    state.files.delete(this.uri);
+    state.files.set(targetUri, content);
+    state.dirs.add(parentOf(targetUri));
+    this.uri = targetUri;
+  }
   delete(): void {
     state.files.delete(this.uri);
   }
 }
 
 export class MockDirectory {
-  readonly uri: string;
+  uri: string;
   constructor(...uris: (string | MockFile | MockDirectory)[]) {
     this.uri = normalize(uris.map(asPath).join('/'));
   }
@@ -151,6 +164,35 @@ export class MockDirectory {
     }
     return [...seen.values()];
   }
+  rename(newName: string): void {
+    if (!this.exists) throw Error(`Ordner fehlt (Test-FS): ${this.uri}`);
+    const nextUri = normalize(`${parentOf(this.uri)}/${newName}`);
+    if (new MockDirectory(nextUri).exists || state.files.has(nextUri)) {
+      throw Error(`Ziel existiert bereits (Test-FS): ${nextUri}`);
+    }
+    const oldPrefix = `${this.uri}/`;
+    const newPrefix = `${nextUri}/`;
+    const movedFiles: [string, Buffer][] = [];
+    for (const [path, data] of [...state.files.entries()]) {
+      if (path.startsWith(oldPrefix)) {
+        state.files.delete(path);
+        movedFiles.push([newPrefix + path.slice(oldPrefix.length), data]);
+      }
+    }
+    for (const [path, data] of movedFiles) state.files.set(path, data);
+    const movedDirs: string[] = [];
+    for (const path of [...state.dirs]) {
+      if (path === this.uri) {
+        state.dirs.delete(path);
+        movedDirs.push(nextUri);
+      } else if (path.startsWith(oldPrefix)) {
+        state.dirs.delete(path);
+        movedDirs.push(newPrefix + path.slice(oldPrefix.length));
+      }
+    }
+    for (const path of movedDirs) state.dirs.add(path);
+    this.uri = nextUri;
+  }
   delete(): void {
     for (const path of [...state.files.keys()]) {
       if (path.startsWith(`${this.uri}/`)) state.files.delete(path);
@@ -164,10 +206,11 @@ export class MockDirectory {
 
 export function createMock(): MockFileSystem {
   const document = new MockDirectory('file:///mock-doc');
+  const cache = new MockDirectory('file:///mock-cache');
   const instance: MockFileSystem = {
     File: MockFile,
     Directory: MockDirectory,
-    Paths: { document },
+    Paths: { document, cache },
     createDownloadTask(url, destination, options) {
       return MockFile.createDownloadTask(url, destination, options);
     },
@@ -178,6 +221,7 @@ export function createMock(): MockFileSystem {
       // Wie ein frisch installiertes iPhone: Den Dokumente-Ordner gibt es,
       // `packs` legt erst die App an (28.10.2026; vorher war er vorab da).
       state.dirs.add('/mock-doc');
+      state.dirs.add('/mock-cache');
     },
     __seedFile(path, content) {
       const normalized = normalize(path);

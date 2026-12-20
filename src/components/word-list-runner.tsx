@@ -95,6 +95,8 @@ function WordListRound({
 
   // `list` bleibt `null`, bis `buildWordList` die Wörter gewählt hat (Auswahl nach Lernstand, siehe `lib/word-list`).
   const [list, setList] = useState<WordList | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [reloadToken, setReloadToken] = useState(0);
   const [phase, setPhase] = useState<Phase>('study');
   const [drafts, setDrafts] = useState<string[]>([]);
   const [answers, setAnswers] = useState<WordListAnswer[]>([]);
@@ -118,15 +120,20 @@ function WordListRound({
   // Liste laden und leere Entwürfe anlegen; `cancelled` verwirft eine veraltete Antwort bei Richtungswechsel.
   useEffect(() => {
     let cancelled = false;
-    void buildWordList({ direction, stage }).then((next) => {
-      if (cancelled) return;
-      setList(next);
-      setDrafts(next.items.map(() => ''));
-    });
+    void buildWordList({ direction, stage })
+      .then((next) => {
+        if (cancelled) return;
+        setList(next);
+        setDrafts(next.items.map(() => ''));
+      })
+      .catch((error) => {
+        if (cancelled) return;
+        setLoadError(error instanceof Error ? error.message : String(error));
+      });
     return () => {
       cancelled = true;
     };
-  }, [direction, stage]);
+  }, [direction, stage, reloadToken]);
 
   // Erst nach dem Umschalten gibt es die Felder: dann ins erste springen.
   useEffect(() => {
@@ -162,6 +169,28 @@ function WordListRound({
     await flushPending(pending);
     onExit();
   };
+
+  if (loadError) {
+    return (
+      <ThemedView type="backgroundElement" style={styles.card}>
+        <ThemedText type="small" themeColor="textSecondary">
+          {t('cards.assembleFailed', { message: loadError })}
+        </ThemedText>
+        <View style={styles.actions}>
+          <ThemedButton
+            label={t('common.retry')}
+            variant="primary"
+            onPress={() => {
+              setLoadError(null);
+              setList(null);
+              setReloadToken((current) => current + 1);
+            }}
+          />
+          <ThemedButton label={t('common.back')} onPress={onExit} />
+        </View>
+      </ThemedView>
+    );
+  }
 
   if (!list) {
     return (

@@ -147,6 +147,27 @@ describe('parseUrteile — Paket-Urteile', () => {
     expect(urteile).toHaveLength(1);
     expect(urteile[0].bestanden).toBe(true);
   });
+
+  it('D-16: extrahiert Urteils-Codeblock trotz Prosa davor und danach', () => {
+    const roh = 'Ergebnis [Prüfung]:\n```json\n{"urteile":[{"index":0,"urteil":"bestehen","gruende":[]}]}\n```\nFertig.';
+    expect(parseUrteile(roh, 1)).toEqual([{ bestanden: true, gruende: [] }]);
+    expect(parseUrteil('Hinweis:\n```json\n{"urteil":"mangel","gruende":["kurz"]}\n```\nEnde.')).toEqual({
+      bestanden: false,
+      gruende: ['kurz'],
+    });
+  });
+
+  it('D-16: rettet abgeschnittene Urteile trotz [ in der Vorprosa', () => {
+    const roh = '[Hinweis] Bewertung:\n{"urteile":[{"index":0,"urteil":"bestehen","gruende":[]},{"index":1,"urteil":"bes';
+    const urteile = parseUrteile(roh, 2);
+    expect(urteile[0].bestanden).toBe(true);
+    expect(urteile[1].gruende[0]).toMatch(/Kein Urteil/);
+  });
+
+  it('D-16: wirft bei null sauber ohne TypeError', () => {
+    expect(() => parseUrteile('null', 2)).toThrow(/keine "urteile"-Liste/);
+    expect(() => parseUrteile('null', 1)).toThrow(/kein gültiges Urteils-JSON/);
+  });
 });
 
 describe('pruefeVocabKreuzBatch — Paketprüfung', () => {

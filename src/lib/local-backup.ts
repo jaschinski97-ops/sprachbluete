@@ -84,9 +84,24 @@ function nativeFiles(): LocalBackupFiles {
       return file.exists ? file.text() : null;
     },
     async write(name, text) {
-      const file = new File(folder(), name);
-      if (!file.exists) file.create({ overwrite: true });
-      file.write(text);
+      const dir = folder();
+      const tempName = `${name}.tmp`;
+      const target = new File(dir, name);
+      const temp = new File(dir, tempName);
+      if (temp.exists) temp.delete();
+      temp.create({ overwrite: true });
+      try {
+        temp.write(text);
+        await temp.move(target, { overwrite: true });
+      } catch (error) {
+        const cleanup = new File(dir, tempName);
+        if (cleanup.exists) {
+          try {
+            cleanup.delete();
+          } catch {}
+        }
+        throw error;
+      }
     },
     async remove(name) {
       const file = new File(folder(), name);
@@ -168,6 +183,19 @@ export async function listLocalBackups(files: LocalBackupFiles = deviceBackupFil
 
 export type LocalBackupResult = 'written' | 'empty' | 'skipped';
 
+/** Serialisiert lokale Sicherungen und Wiederherstellungen gegeneinander. */
+let localBackupQueue: Promise<unknown> = Promise.resolve();
+let activeRestores = 0;
+
+function enqueueLocalBackupOp<T>(work: () => Promise<T>): Promise<T> {
+  const result = localBackupQueue.then(work, work);
+  localBackupQueue = result.then(
+    () => undefined,
+    () => undefined
+  );
+  return result;
+}
+
 /**
  * Schreibt die Tagessicherung (ein zweiter Lauf am selben Tag ersetzt sie)
  * und räumt ältere Tage weg.
@@ -175,16 +203,20 @@ export type LocalBackupResult = 'written' | 'empty' | 'skipped';
 export async function writeLocalBackup(
   options: { store?: DataStore; files?: LocalBackupFiles; now?: number } = {}
 ): Promise<LocalBackupResult> {
-  if (!options.store && (await isStorageDegraded())) return 'skipped';
-  const now = options.now ?? Date.now();
-  const document = await buildBackupDocument(options.store, now);
-  if (!hasLearningData(document.data)) return 'empty';
-  const files = options.files ?? deviceBackupFiles();
-  await files.write(dayFileName(now), JSON.stringify(document));
-  const backups = await listLocalBackups(files);
-  const old = backups.filter((backup) => backup.day !== null).slice(files.keep);
-  for (const backup of old) await files.remove(backup.name);
-  return 'written';
+  if (activeRestores > 0) return 'skipped';
+  return enqueueLocalBackupOp(async () => {
+    if (activeRestores > 0) return 'skipped';
+    if (!options.store && (await isStorageDegraded())) return 'skipped';
+    const now = options.now ?? Date.now();
+    const document = await buildBackupDocument(options.store, now);
+    if (!hasLearningData(document.data)) return 'empty';
+    const files = options.files ?? deviceBackupFiles();
+    await files.write(dayFileName(now), JSON.stringify(document));
+    const backups = await listLocalBackups(files);
+    const old = backups.filter((backup) => backup.day !== null).slice(files.keep);
+    for (const backup of old) await files.remove(backup.name);
+    return 'written';
+  });
 }
 
 /**
@@ -195,14 +227,21 @@ export async function restoreLocalBackup(
   name: string,
   options: { store?: DataStore; files?: LocalBackupFiles; now?: number } = {}
 ): Promise<BackupImportSummary> {
-  const files = options.files ?? deviceBackupFiles();
-  const text = await files.read(name);
-  if (text === null) throw new BackupError('backup.errUnreadable');
-  const { data, exportedAt } = parseBackupText(text);
-  const current = await buildBackupDocument(options.store, options.now ?? Date.now());
-  // Auch beim Zurückholen des Stands davor: Dann tauschen die beiden, und
-  // ein zweiter Druck nimmt auch das zurück.
-  if (hasLearningData(current.data)) await files.write(BEFORE_RESTORE_FILE, JSON.stringify(current));
-  const summary = await applyBackupToStore(data, options.store);
-  return { ...summary, exportedAt };
+  activeRestores += 1;
+  try {
+    return await enqueueLocalBackupOp(async () => {
+      const files = options.files ?? deviceBackupFiles();
+      const text = await files.read(name);
+      if (text === null) throw new BackupError('backup.errUnreadable');
+      const { data, exportedAt } = parseBackupText(text);
+      const current = await buildBackupDocument(options.store, options.now ?? Date.now());
+      // Auch beim Zurückholen des Stands davor: Dann tauschen die beiden, und
+      // ein zweiter Druck nimmt auch das zurück.
+      if (hasLearningData(current.data)) await files.write(BEFORE_RESTORE_FILE, JSON.stringify(current));
+      const summary = await applyBackupToStore(data, options.store);
+      return { ...summary, exportedAt };
+    });
+  } finally {
+    activeRestores -= 1;
+  }
 }

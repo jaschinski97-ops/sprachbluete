@@ -58,11 +58,11 @@ import { Platform } from 'react-native';
 
 import { translate, type TranslationKey } from './i18n';
 import type { TParams } from './i18n/types';
-import { HUB_LANGUAGE, isLanguageCode, isPairDirection } from './languages/types';
-import { LearnerProfile, loadProfile, setConversationDirection, setLanguage, setReviewSpot } from './profile';
+import { HUB_LANGUAGE, isLanguageCode, isPairDirection, targetLanguageOf } from './languages/types';
+import { LearnerProfile, loadProfile } from './profile';
 import { loadAllCardStates } from './repository';
 import { dayKey, loadReviewLog, ReviewDayLog } from './review-log';
-import { DataStore, getStore, transact } from './storage';
+import { DataStore, getStore, transact, withStoreLock } from './storage';
 import { cardKey, Direction, FSRSCardState } from './fsrs/types';
 import { isValidWordPractice, loadAllWordPractice, type WordPractice } from './word-practice';
 
@@ -162,19 +162,22 @@ export async function buildBackupDocument(
   store?: DataStore,
   now: number = Date.now()
 ): Promise<BackupDocument> {
-  const [cards, reviewLog, profile, wordPractice, learningPath] = await Promise.all([
-    loadAllCardStates(store),
-    loadReviewLog(store),
-    loadProfile(store),
-    loadAllWordPractice(store),
-    loadLearningPath(store),
-  ]);
-  return {
-    format: BACKUP_FORMAT,
-    version: BACKUP_VERSION,
-    exportedAt: new Date(now).toISOString(),
-    data: { cards, reviewLog, profile, wordPractice, learningPath },
-  };
+  const db = store ?? (await getStore());
+  return withStoreLock(db, async () => {
+    const [cards, reviewLog, profile, wordPractice, learningPath] = await Promise.all([
+      loadAllCardStates(db),
+      loadReviewLog(db),
+      loadProfile(db),
+      loadAllWordPractice(db),
+      loadLearningPath(db),
+    ]);
+    return {
+      format: BACKUP_FORMAT,
+      version: BACKUP_VERSION,
+      exportedAt: new Date(now).toISOString(),
+      data: { cards, reviewLog, profile, wordPractice, learningPath },
+    };
+  });
 }
 
 /** `thaispeaker-backup-YYYY-MM-DD.json` — Datum in lokaler Zeit (`dayKey`). */
@@ -317,6 +320,7 @@ function isValidProfile(value: unknown): value is LearnerProfile {
     // `isKnownDirection` wurde jede Sicherung einer nicht-deutschen
     // Oberfläche (`en_to_es`) als beschädigt abgelehnt (Fund 17.11.2026).
     if (!isPairDirection(value.review.direction)) return false;
+    if (targetLanguageOf(value.review.direction) !== value.language) return false;
     if (typeof value.review.mode !== 'string') return false;
   }
   if (value.conversation !== null && !isKnownDirection(value.conversation)) return false;
@@ -429,14 +433,44 @@ function isValidMetaEntry(entry: unknown): boolean {
 }
 
 /**
+ * UTF-8-Bytegröße eines Strings — `text.length` zählt UTF-16-Code-Units und
+ * unterschätzt Mehrbyte-Zeichen (Thai, CJK, Arabisch, Emoji) um bis zu Faktor 3.
+ */
+function utf8ByteLength(text: string): number {
+  if (typeof TextEncoder !== 'undefined') {
+    return new TextEncoder().encode(text).length;
+  }
+  let bytes = 0;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code <= 0x7f) {
+      bytes += 1;
+    } else if (code <= 0x7ff) {
+      bytes += 2;
+    } else if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.length) {
+      const next = text.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        bytes += 4;
+        i += 1;
+      } else {
+        bytes += 3;
+      }
+    } else {
+      bytes += 3;
+    }
+  }
+  return bytes;
+}
+
+/**
  * Text in Backup-Daten überführen — wirft `BackupError` (übersetzbar).
- * `maxBytes` begrenzt die Textlänge als zweite Decke hinter `asset.size`.
+ * `maxBytes` begrenzt die UTF-8-Bytegröße als zweite Decke hinter `asset.size`.
  */
 export function parseBackupText(
   text: string,
   maxBytes: number = MAX_BACKUP_BYTES
 ): { data: BackupData; exportedAt: string } {
-  if (text.length > maxBytes) {
+  if (text.length > maxBytes || utf8ByteLength(text) > maxBytes) {
     throw new BackupError('backup.errTooLarge');
   }
   let raw: unknown;
@@ -455,11 +489,9 @@ export function parseBackupText(
 /**
  * Schreibt die geprüften Daten ERSETZEND in den Store.
  *
- * Karten und Protokoll in EINER Transaktion (`transact` aus `./storage`):
- * bricht die App dazwischen ab, bleibt entweder der alte oder der neue
- * komplette Stand — kein Mischling. Das Profil folgt NACH der Transaktion
- * über die öffentlichen Setter, weil deren Lesen-Ändern-Schreiben selbst die
- * Store-Sperre nimmt und `withStoreLock` bewusst nicht verschachtelbar ist.
+ * Karten, Protokoll, Übungsgedächtnis, Lernweg und Profil in EINER Transaktion
+ * (`transact` aus `./storage`): bricht die App dazwischen ab, bleibt entweder
+ * der alte oder der neue komplette Stand — kein Mischling.
  *
  * Duplikate in den Eingaben (gleiche Karte, gleicher Tag) sind durch die
  * Schlüsselform idempotent: der letzte Eintrag gewinnt, es entsteht kein
@@ -471,21 +503,21 @@ export async function applyBackupToStore(
 ): Promise<BackupImportSummary> {
   const db = store ?? (await getStore());
 
-  const { cards, logEntries } = await transact(db, async () => {
-    await db.clear('cards');
-    await db.putMany(
+  const { cards, logEntries, profileApplied } = await transact(db, async (tx) => {
+    await tx.clear('cards');
+    await tx.putMany(
       'cards',
       data.cards.map((card) => ({ id: cardKey(card.vocabId, card.direction), value: card }))
     );
-    await db.clear('reviewLog');
-    await db.putMany(
+    await tx.clear('reviewLog');
+    await tx.putMany(
       'reviewLog',
       data.reviewLog.map((entry) => ({ id: entry.date, value: entry }))
     );
     // Das Übungsgedächtnis gehört zur ersetzten Historie: ohne Eintrag in
     // der Sicherung (älteres Format) beginnt es leer.
-    await db.clear('practice');
-    await db.putMany(
+    await tx.clear('practice');
+    await tx.putMany(
       'practice',
       (data.wordPractice ?? []).map((entry) => ({ id: entry.vocabId, value: entry }))
     );
@@ -493,27 +525,27 @@ export async function applyBackupToStore(
     // Sicherungen kennen ihn nicht und sollen abgeschlossene Kapitel nicht
     // löschen. Andere `meta`-Einträge (Einstellungen) bleiben immer.
     if (data.learningPath) {
-      for (const entry of await db.getEntries<unknown>('meta')) {
-        if (isLearningPathKey(entry.id)) await db.remove('meta', entry.id);
+      for (const entry of await tx.getEntries<unknown>('meta')) {
+        if (isLearningPathKey(entry.id)) await tx.remove('meta', entry.id);
       }
-      await db.putMany('meta', data.learningPath.map((entry) => ({ id: entry.id, value: entry.value })));
+      await tx.putMany('meta', data.learningPath.map((entry) => ({ id: entry.id, value: entry.value })));
     }
-    return { cards: data.cards.length, logEntries: data.reviewLog.length };
+    let applied = false;
+    if (data.profile) {
+      const profile: LearnerProfile = {
+        language: data.profile.language,
+        review: data.profile.review,
+        conversation: data.profile.conversation,
+      };
+      await tx.put('meta', 'profile', profile);
+      applied = true;
+    }
+    return { cards: data.cards.length, logEntries: data.reviewLog.length, profileApplied: applied };
   });
 
   const chapters = data.learningPath
     ? data.learningPath.filter((entry) => entry.id.startsWith('learning-chapter:') && entry.value === true).length
     : null;
-
-  let profileApplied = false;
-  if (data.profile) {
-    // Reihenfolge bewusst: setLanguage setzt die gemerkten Stände zurück,
-    // die beiden Folgenden schreiben die mitgebrachten wieder rein.
-    await setLanguage(data.profile.language, db);
-    await setReviewSpot(data.profile.review, db);
-    await setConversationDirection(data.profile.conversation, db);
-    profileApplied = true;
-  }
 
   return { cards, logEntries, profileApplied, chapters, exportedAt: null };
 }

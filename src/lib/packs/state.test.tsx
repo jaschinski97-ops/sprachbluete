@@ -4,13 +4,14 @@
  */
 import { act, create } from 'react-test-renderer';
 
-import { installLanguagePack, latestPackRelease } from './downloader';
+import { installLanguagePack, latestPackRelease, uninstallLanguagePack } from './downloader';
 import { activePack } from './store';
 import {
   downloadPack,
   megabytes,
   packActionFor,
   refreshPack,
+  removePack,
   resetPackState,
   updateAvailable,
   usePackStatus,
@@ -28,13 +29,17 @@ jest.mock('./downloader', () => ({
 const mockActive = activePack as jest.MockedFunction<typeof activePack>;
 const mockLatest = latestPackRelease as jest.MockedFunction<typeof latestPackRelease>;
 const mockInstall = installLanguagePack as jest.MockedFunction<typeof installLanguagePack>;
+const mockUninstall = uninstallLanguagePack as jest.MockedFunction<typeof uninstallLanguagePack>;
 
 // Den Zustand ohne Komponente lesen: usePackStatus nutzt useSyncExternalStore,
-// der Snapshot-Getter ist derselbe — hier über einen minimalen Render.
+// der Snapshot-Getter ist derselbe — hier über einen minimalen Render mit
+// sofortigem Unmount, damit keine offenen Listener act()-Warnungen auslösen.
 function lies(language: 'th'): PackStatus {
   let wert: PackStatus | null = null;
+  let baum: ReturnType<typeof create> | null = null;
   function Probe() { wert = usePackStatus(language); return null; }
-  act(() => { create(<Probe />); });
+  act(() => { baum = create(<Probe />); });
+  act(() => { baum?.unmount(); });
   return wert!;
 }
 
@@ -114,5 +119,40 @@ describe('packActionFor — Download neben „Lernen“ (22.10.2026)', () => {
     expect(packActionFor({ ...basis, installed: 2, latest: { version: 2, zipBytes: 5 } })).toBeNull();
     expect(packActionFor({ ...basis, installed: 2, latest: undefined })).toBeNull();
     expect(packActionFor({ ...basis, installed: 1, latest: { version: 2, zipBytes: 9 } })).toEqual({ kind: 'update', zipBytes: 9 });
+  });
+});
+
+describe('Regressions P-11', () => {
+  it('verspätetes refreshPack überschreibt keine frische Installation', async () => {
+    let resolveActive!: (value: null) => void;
+    mockActive.mockImplementation(() => new Promise((resolve) => { resolveActive = resolve; }));
+    mockLatest.mockResolvedValue({ version: 2, zipBytes: 100 });
+    mockInstall.mockResolvedValue({ language: 'th', version: 2, uri: 'file:///packs/th/v2', manifest: {} as never });
+
+    const refreshing = refreshPack('th');
+    await expect(downloadPack('th')).resolves.toBe(true);
+    resolveActive(null);
+    await refreshing;
+
+    expect(lies('th').installed).toBe(2);
+    expect(lies('th').latest).toEqual({ version: 2, zipBytes: 100 });
+  });
+
+  it('removePack bricht laufenden Download ab und verhindert Re-Installation oder Fehlerstatus', async () => {
+    let capturedSignal: AbortSignal | undefined;
+    let finishInstall!: (value: { language: 'th'; version: 2; uri: string; manifest: never }) => void;
+    mockInstall.mockImplementation((_language, options) => {
+      capturedSignal = options?.signal;
+      return new Promise((resolve) => { finishInstall = resolve; });
+    });
+    mockUninstall.mockResolvedValue();
+
+    const downloading = downloadPack('th');
+    await removePack('th');
+    expect(capturedSignal?.aborted).toBe(true);
+
+    finishInstall({ language: 'th', version: 2, uri: 'file:///packs/th/v2', manifest: {} as never });
+    await expect(downloading).resolves.toBe(false);
+    expect(lies('th')).toMatchObject({ installed: null, phase: 'idle', progress: 0 });
   });
 });

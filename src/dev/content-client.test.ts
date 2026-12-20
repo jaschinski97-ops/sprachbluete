@@ -1,4 +1,4 @@
-import { exportDrafts, stableStringify, startAutomaticDelivery } from './content-client';
+import { deleteContent, exportDrafts, stableStringify, startAutomaticDelivery, studioRequest } from './content-client';
 import { currentCatalog, setCurrentCatalog } from '@/lib/content/catalog-state';
 import type { ContentEntry } from '@/lib/content/types';
 
@@ -198,5 +198,66 @@ test('local image preview stages only images and never publishes existing stage 
   } finally {
     global.fetch = originalFetch;
     mockImageUri.mockReset(); mockImageUri.mockResolvedValue(null);
+  }
+});
+
+test('D-4: deleteContent wertet Objekt-Rückgaben und null korrekt aus', async () => {
+  const originalFetch = global.fetch;
+  try {
+    global.fetch = jest.fn()
+      .mockResolvedValueOnce({ ok: true, status: 200, text: async () => JSON.stringify({ kind: 'audio', id: 'a1' }) } as Response)
+      .mockResolvedValueOnce({ ok: true, status: 200, text: async () => 'null' } as Response)
+      .mockResolvedValueOnce({ ok: true, status: 200, text: async () => 'false' } as Response);
+    expect(await deleteContent('audio', 'a1', 'catalog')).toBe(true);
+    expect(await deleteContent('audio', 'missing', 'stage')).toBe(false);
+    expect(await deleteContent('audio', 'unchanged', 'stage')).toBe(false);
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
+
+test('D-18: studioRequest stürzt bei leerem HTTP-403-Body nicht beim JSON-Parsing ab', async () => {
+  const originalFetch = global.fetch;
+  try {
+    global.fetch = jest.fn(async () => ({
+      ok: false,
+      status: 403,
+      text: async () => '',
+    }) as Response);
+    await expect(studioRequest('/state')).rejects.toThrow(/HTTP 403/);
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
+
+test('D-18: inkrementelles Live-Katalog-Update lässt Ausgangsarray unberührt und ersetzt vorhandene Einträge', async () => {
+  const originalFetch = global.fetch;
+  const originalCatalog = currentCatalog();
+  const initialEntries: ContentEntry[] = [
+    { kind: 'audio', id: 'existing', document: { id: 'existing', v: 1 } } as unknown as ContentEntry,
+  ];
+  setCurrentCatalog({ version: 2, entries: initialEntries });
+  global.fetch = jest.fn(async (url, options) => {
+    if (String(url).endsWith('/delivery/start')) return { ok: true, status: 200, text: async () => JSON.stringify({ token: 'run' }) } as Response;
+    if (String(url).endsWith('/delivery/item')) {
+      const payload = JSON.parse(options!.body as string);
+      return { ok: true, status: 200, text: async () => JSON.stringify({ kind: payload.kind, id: payload.document.id, document: payload.document }) } as Response;
+    }
+    return { ok: true, status: 200, text: async () => JSON.stringify({ count: 2 }) } as Response;
+  });
+  const delivery = await startAutomaticDelivery();
+  try {
+    await delivery.deliver('audio', { id: 'existing', v: 2 });
+    await delivery.deliver('audio', { id: 'added', v: 1 });
+    await delivery.flush();
+    expect(initialEntries).toHaveLength(1);
+    expect((initialEntries[0].document as unknown as { v: number }).v).toBe(1);
+    expect(currentCatalog().entries).toHaveLength(2);
+    expect((currentCatalog().entries[0].document as unknown as { v: number }).v).toBe(2);
+    expect(currentCatalog().entries[1].id).toBe('added');
+    await delivery.finish();
+  } finally {
+    global.fetch = originalFetch;
+    setCurrentCatalog(originalCatalog);
   }
 });

@@ -10,6 +10,7 @@ import {
   saveWordListAnswers,
   selectWordListWords,
   WORD_LIST_SIZE,
+  wordListItem,
 } from './word-list';
 
 const T0 = Date.UTC(2026, 9, 24, 8);
@@ -46,6 +47,42 @@ describe('Bedeutung prüfen', () => {
     expect(compareMeaning('苹', '苹果', 'zh').correct).toBe(false);
     expect(compareMeaning('', 'Apfel', 'de').correct).toBe(false);
     expect(compareMeaning('Birne', 'Apfel', 'de').correct).toBe(false);
+  });
+
+  it('erhält Thai-, Hindi- und Bengali-Zeichen und vergibt keine Toleranz bei leerzeichenlosen Schriften (L-7)', () => {
+    expect(compareMeaning('กิ', 'กุ', 'th').correct).toBe(false);
+    expect(compareMeaning('का', 'कि', 'hi').correct).toBe(false);
+    expect(compareMeaning('কা', 'কি', 'bn').correct).toBe(false);
+    expect(compareMeaning('สวัสดี ครั', 'สวัสดี ครับ', 'th').correct).toBe(false);
+    expect(compareMeaning('我 爱 你 啊 吧', '我 爱 你 啊 呢', 'zh').correct).toBe(false);
+    expect(compareMeaning('apfelkuchn', 'Apfelkuchen', 'de')).toEqual({ correct: true, exact: false });
+  });
+
+  it('erkennt italienische Artikel und Elisionen inkl. typografischem Apostroph (L-8)', () => {
+    expect(compareMeaning('acqua', "l'acqua", 'it').exact).toBe(true);
+    expect(compareMeaning('acqua', 'l’acqua', 'it').exact).toBe(true);
+    expect(compareMeaning('amica', "un'amica", 'it').exact).toBe(true);
+    expect(compareMeaning('casa', 'la casa', 'it').exact).toBe(true);
+    expect(compareMeaning('zaino', 'uno zaino', 'it').exact).toBe(true);
+    expect(compareMeaning('amici', 'gli amici', 'it').exact).toBe(true);
+  });
+
+  it('zeigt für Japanisch Kana und Romaji über readingOf (L-13)', () => {
+    const item = wordListItem({
+      id: 'ja-taberu',
+      language: 'ja',
+      term: '食べる',
+      kana: 'たべる',
+      romanization: 'taberu',
+      german: 'essen',
+      partOfSpeech: 'verb',
+      register: 'neutral',
+      isConcrete: true,
+      sourceVerified: false,
+      syllables: [],
+      generatedAt: 1,
+    }, 'de_to_ja');
+    expect(item.roman).toBe('たべる · taberu');
   });
 });
 

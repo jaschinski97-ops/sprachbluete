@@ -84,7 +84,9 @@ test('nextStepFor nennt Kapitel, Stelle in der Stufe und den offenen Schritt', (
 
 test('ohne eigene Wahl gilt die Stufe des nächsten offenen Kapitels', () => {
   expect(defaultStage([A, B, C], [], null)).toBe('beginner');
-  expect(defaultStage([A, B, C], ['greeting-A1', 'market-A1'], null)).toBe('experienced');
+  // Solange Kapitel 0 (grundlagen) offen ist, bleibt die Vorgabe Anfänger (L-12).
+  expect(defaultStage([A, B, C], ['greeting-A1', 'market-A1'], null)).toBe('beginner');
+  expect(defaultStage([A, B, C], [FOUNDATIONS_ID, 'greeting-A1', 'market-A1'], null)).toBe('experienced');
   expect(defaultStage([A, B, C], [], 'pro')).toBe('pro');
   expect(defaultStage([], [], null)).toBe('beginner');
 });
@@ -179,4 +181,24 @@ test('Regeln mit Zuordnung bekommen ihr Thema', () => {
   expect(ruleTheme('appointments-A1-de_to_en-001', 0)).toBe('mengen');
   expect(ruleTheme('appointments-A1-de_to_en-001', 1)).toBe('verbinden');
   expect(ruleTheme('gibt-es-nicht', 0)).toBe('weitere');
+});
+
+test('Kapitel-Check trimmt correct vor indexOf (L-15)', () => {
+  const padded = {
+    ...A,
+    situation: {
+      ...A.situation,
+      scriptTurns: [
+        { speaker: 'partner' as const, thai: 'Hello!', roman: '', german: ' Hallo! ' },
+        { speaker: 'learner' as const, thai: 'Good morning.', roman: '', german: 'Guten Morgen.' },
+        { speaker: 'partner' as const, thai: 'How are you?', roman: '', german: 'Wie geht es dir?' },
+        { speaker: 'learner' as const, thai: 'Fine, thanks.', roman: '', german: 'Gut, danke.' },
+      ],
+    },
+  };
+  const sentences = buildChapterCheck(padded, 'de_to_en', 'de', 7).filter((question) => question.kind === 'sentence');
+  expect(sentences.length).toBeGreaterThan(0);
+  for (const question of sentences) {
+    expect(question.correctIndex).toBeGreaterThanOrEqual(0);
+  }
 });

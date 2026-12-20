@@ -48,9 +48,9 @@ it('rolls back a failed browser write and remains usable for retry, including mu
   fail = true;
   await expect(store.put('cards', 'one', { reps: 2 })).rejects.toThrow('transaction aborted');
   expect(await store.get('cards', 'one')).toEqual({ reps: 1 });
-  await expect((store as TransactionalDataStore).withTransactionAsync(async () => {
-    await store.put('cards', 'one', { reps: 3 });
-    await store.put('meta', 'done', true);
+  await expect((store as TransactionalDataStore).withTransactionAsync(async (tx) => {
+    await tx.put('cards', 'one', { reps: 3 });
+    await tx.put('meta', 'done', true);
   })).rejects.toThrow('transaction aborted');
   expect(set.mock.calls.at(-1)?.[0]).toHaveLength(2);
   expect(await store.get('cards', 'one')).toEqual({ reps: 1 });
@@ -247,9 +247,9 @@ describe('AsyncStorageDataStore (web) - Transaktion', () => {
     const store = createWebStore() as TransactionalDataStore;
     await store.init();
 
-    const ergebnis = await store.withTransactionAsync(async () => {
-      await store.put('cards', 'a', { n: 1 });
-      await store.put('reviewLog', '2026-09-07', { total: 1 });
+    const ergebnis = await store.withTransactionAsync(async (tx) => {
+      await tx.put('cards', 'a', { n: 1 });
+      await tx.put('reviewLog', '2026-09-07', { total: 1 });
       return 'fertig';
     });
     expect(ergebnis).toBe('fertig');
@@ -267,9 +267,9 @@ describe('AsyncStorageDataStore (web) - Transaktion', () => {
     await store.put('cards', 'alt', { n: 0 });
 
     await expect(
-      store.withTransactionAsync(async () => {
-        await store.put('cards', 'neu', { n: 1 });
-        await store.put('reviewLog', '2026-09-07', { total: 1 });
+      store.withTransactionAsync(async (tx) => {
+        await tx.put('cards', 'neu', { n: 1 });
+        await tx.put('reviewLog', '2026-09-07', { total: 1 });
         throw new Error('Absturz dazwischen');
       })
     ).rejects.toThrow('Absturz dazwischen');
@@ -292,14 +292,80 @@ describe('AsyncStorageDataStore (web) - Transaktion', () => {
     await store.put('cards', 'b', { n: 2 });
 
     await expect(
-      store.withTransactionAsync(async () => {
-        await store.remove('cards', 'a');
-        await store.clear('reviewLog');
+      store.withTransactionAsync(async (tx) => {
+        await tx.remove('cards', 'a');
+        await tx.clear('reviewLog');
         throw new Error('doch nicht');
       })
     ).rejects.toThrow('doch nicht');
 
     expect(await store.get('cards', 'a')).toEqual({ n: 1 });
+  });
+
+  it('isoliert parallele Store-Zugriffe gegen laufende Transaktion ohne Bypass (P-1/P-4)', async () => {
+    const store = createWebStore() as TransactionalDataStore;
+    await store.init();
+    await store.put('cards', 'alt', { n: 0 });
+
+    let releaseTx!: () => void;
+    let enteredTx!: () => void;
+    const txReady = new Promise<void>((resolve) => {
+      enteredTx = resolve;
+    });
+    const txGate = new Promise<void>((resolve) => {
+      releaseTx = resolve;
+    });
+
+    const failingTx = store.withTransactionAsync(async (tx) => {
+      await tx.put('cards', 'tx-only', { n: 99 });
+      enteredTx();
+      await txGate;
+      throw new Error('rollback');
+    });
+
+    await txReady;
+
+    let readDone = false;
+    let writeDone = false;
+    const queuedRead = store.get('cards', 'tx-only').then((value) => {
+      readDone = true;
+      return value;
+    });
+    const queuedWrite = store.putMany('cards', [{ id: 'aussen', value: { n: 2 } }]).then(() => {
+      writeDone = true;
+    });
+
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(readDone).toBe(false);
+    expect(writeDone).toBe(false);
+
+    releaseTx();
+    await expect(failingTx).rejects.toThrow('rollback');
+    expect(await queuedRead).toBeNull();
+    await queuedWrite;
+
+    expect(await store.get('cards', 'tx-only')).toBeNull();
+    expect(await store.get('cards', 'aussen')).toEqual({ n: 2 });
+    expect(await store.get('cards', 'alt')).toEqual({ n: 0 });
+
+    const nachNeustart = createWebStore();
+    await nachNeustart.init();
+    expect(await nachNeustart.get('cards', 'tx-only')).toBeNull();
+    expect(await nachNeustart.get('cards', 'aussen')).toEqual({ n: 2 });
+  });
+
+  it('lehnt Zugriffe auf das Transaktions-Handle nach Ende der Transaktion ab (P-4)', async () => {
+    const store = createWebStore() as TransactionalDataStore;
+    await store.init();
+    let leaked!: DataStore;
+    await store.withTransactionAsync(async (tx) => {
+      leaked = tx;
+      await tx.put('cards', 'ok', { n: 1 });
+    });
+    await expect(leaked.get('cards', 'ok')).rejects.toThrow(/abgeschlossen/);
+    await expect(leaked.put('cards', 'spaet', { n: 2 })).rejects.toThrow(/abgeschlossen/);
+    await expect(leaked.putMany('cards', [])).rejects.toThrow(/abgeschlossen/);
   });
 });
 

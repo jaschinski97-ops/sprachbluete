@@ -1,3 +1,4 @@
+import { readingOf } from '@/data/vocab-helpers';
 import type { VocabEntry } from '@/data/vocab-types';
 import type { UiLanguage } from '../i18n/types';
 import { satzaufgabenFuer } from '@/data/sentence-tasks';
@@ -66,14 +67,17 @@ function wortAufgaben(
     return bedeutung.length > 0 && bedeutung !== entry.term;
   });
   // Gelernte, wacklige Wörter zuerst, nur wenige neue (`practice-selection.ts`).
-  return selectPracticeWords(mitAuftrag, { ...auswahl, idOf: (entry) => entry.id, size: anzahl }).map((entry) => ({
-    id: `produktion-wort-${entry.id}`,
-    vocabId: entry.id,
-    art: 'wort' as const,
-    bedeutung: bridgeText(entry, source).text,
-    ziel: entry.term,
-    roman: entry.romanization && entry.romanization !== entry.term ? entry.romanization : undefined,
-  }));
+  return selectPracticeWords(mitAuftrag, { ...auswahl, idOf: (entry) => entry.id, size: anzahl }).map((entry) => {
+    const roman = readingOf(entry);
+    return {
+      id: `produktion-wort-${entry.id}`,
+      vocabId: entry.id,
+      art: 'wort' as const,
+      bedeutung: bridgeText(entry, source).text,
+      ziel: entry.term,
+      roman: roman && roman !== entry.term ? roman : undefined,
+    };
+  });
 }
 
 export async function produktionsAufgaben(options: {

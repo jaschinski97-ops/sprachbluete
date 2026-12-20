@@ -118,10 +118,23 @@ async function readTextFile(uri: string): Promise<string | null> {
 async function writeTextFile(uri: string, contents: string): Promise<void> {
   const fs = fileSystem();
   if (!fs) throw Error('Dateisystem nicht verfuegbar.');
-  const file = new fs.File(uri);
-  if (file.exists) file.delete();
-  file.create();
-  file.write(contents);
+  // SDK 57 (ios/FileSystemPath.swift): File.rename entfernt kein vorhandenes Ziel
+  // und scheitert auf iOS; File.move(..., { overwrite: true }) ersetzt es nativ.
+  const temp = new fs.File(`${uri}.tmp`);
+  const target = new fs.File(uri);
+  try {
+    if (temp.exists) temp.delete();
+    temp.create({ overwrite: true });
+    temp.write(contents);
+    await temp.move(target, { overwrite: true });
+  } catch (error) {
+    try {
+      if (temp.exists) temp.delete();
+    } catch {
+      // Aufräumen ist best-effort; der eigentliche Fehler bleibt sichtbar.
+    }
+    throw error;
+  }
 }
 
 async function deleteRecursively(uri: string): Promise<void> {

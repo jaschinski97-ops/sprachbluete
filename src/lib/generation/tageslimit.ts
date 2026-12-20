@@ -33,11 +33,14 @@ export function istTageslimit(fehler: unknown): boolean {
   return /PerDay|per.?day|daily/i.test(text) && /\b429\b|RESOURCE_EXHAUSTED|quota/i.test(text);
 }
 
-/** Wartezeit aus „Please retry in 19h25m0.02s“ bzw. „retryDelay: 3600s“, sonst `null`. */
+/** Wartezeit aus „Please retry in 19h25m0.02s“ / „retry in 500ms“ bzw. „retryDelay: 3600s“, sonst `null`. */
 export function genannteWartezeitMs(text: string): number | null {
-  const m = /retry in\s+(?:(\d+)h)?\s*(?:(\d+)m)?\s*(?:([\d.]+)s)?/i.exec(text);
-  if (m && (m[1] || m[2] || m[3])) {
-    return Math.round(((Number(m[1] ?? 0) * 60 + Number(m[2] ?? 0)) * 60 + Number(m[3] ?? 0)) * 1000);
+  const m = /retry in\s+(?:(\d+)h)?\s*(?:(\d+)m(?!s))?\s*(?:([\d.]+)s)?\s*(?:([\d.]+)ms\b)?/i.exec(text);
+  if (m && (m[1] || m[2] || m[3] || m[4])) {
+    return Math.round(
+      ((Number(m[1] ?? 0) * 60 + Number(m[2] ?? 0)) * 60 + Number(m[3] ?? 0)) * 1000 +
+        Number(m[4] ?? 0)
+    );
   }
   const d = /retryDelay["']?\s*[:=]\s*["']?([\d.]+)s/i.exec(text);
   return d ? Math.round(Number(d[1]) * 1000) : null;

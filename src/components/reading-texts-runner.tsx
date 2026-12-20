@@ -55,14 +55,24 @@ export function ReadingTextsRunner({
   onExit: () => void;
 }) {
   const { t, uiLanguage } = useLocale();
-  const [stoff, setStoff] = useState<LeseStoff[] | null>(null);
-  const [gewaehlt, setGewaehlt] = useState<ConversationSituation | null>(null);
+  const loadKey = `${direction}:${uiLanguage}:${situationId ?? ''}`;
+  const [loaded, setLoaded] = useState<{
+    key: string;
+    stoff: LeseStoff[];
+    defaultSituation: ConversationSituation | null;
+  } | null>(null);
+  const [selected, setSelected] = useState<{ key: string; situation: ConversationSituation | null } | null>(null);
+  const stoff = loaded?.key === loadKey ? loaded.stoff : null;
+  const gewaehlt = selected?.key === loadKey
+    ? selected.situation
+    : loaded?.key === loadKey
+      ? loaded.defaultSituation
+      : null;
 
   // Szenen und Kartenstand der Richtung laden und daraus Freischaltung und Fortschritt je Szene berechnen.
   // `cancelled` verwirft veraltete Ergebnisse; beim Verlassen verstummt das Vorlesen.
   useEffect(() => {
     let cancelled = false;
-    setGewaehlt(null);
     void (async () => {
       try {
         const [situationen, cards] = await Promise.all([
@@ -79,18 +89,21 @@ export function ReadingTextsRunner({
           cards,
           latin: !ohneWortabstand(targetLanguageOf(direction)),
         });
-        const selected = situationId ? all.map((entry) => ({ ...entry, offen: true })) : all;
-        setStoff(selected);
-        if (situationId && selected[0]) setGewaehlt(selected[0].situation);
+        const nextStoff = situationId ? all.map((entry) => ({ ...entry, offen: true })) : all;
+        setLoaded({
+          key: loadKey,
+          stoff: nextStoff,
+          defaultSituation: situationId && nextStoff[0] ? nextStoff[0].situation : null,
+        });
       } catch {
-        if (!cancelled) setStoff([]);
+        if (!cancelled) setLoaded({ key: loadKey, stoff: [], defaultSituation: null });
       }
     })();
     return () => {
       cancelled = true;
       void stopPronunciation();
     };
-  }, [direction, uiLanguage, situationId]);
+  }, [direction, uiLanguage, situationId, loadKey]);
 
   if (stoff === null) {
     return (
@@ -108,7 +121,7 @@ export function ReadingTextsRunner({
         onExit={() => {
           void stopPronunciation();
           if (situationId) onExit();
-          else setGewaehlt(null);
+          else setSelected({ key: loadKey, situation: null });
         }}
         onBeenden={onExit}
       />
@@ -129,7 +142,7 @@ export function ReadingTextsRunner({
     );
   }
 
-  // Szenenliste (höchstens 40): Gesperrte Szenen bleiben sichtbar und nennen ihren Stand
+  // Szenenliste: Gesperrte Szenen bleiben sichtbar und nennen ihren Stand
   // (begonnene von nötigen Wörtern).
   return (
     <>
@@ -148,11 +161,11 @@ export function ReadingTextsRunner({
         </Pressable>
       </View>
       <View style={styles.szeneListe}>
-        {stoff.slice(0, 40).map((eintrag) => (
+        {stoff.map((eintrag) => (
           <Pressable
             key={eintrag.situation.id}
             disabled={!eintrag.offen}
-            onPress={() => setGewaehlt(eintrag.situation)}
+            onPress={() => setSelected({ key: loadKey, situation: eintrag.situation })}
             accessibilityRole="button"
             accessibilityLabel={t('dashboard.cta', { direction: eintrag.situation.title })}
             style={({ pressed }) => [pressed && eintrag.offen && styles.pressed]}>
@@ -435,7 +448,11 @@ function FrageAnsicht({ frage, weiter, showRoman }: { frage: VerstaendnisFrage; 
                 {option.label}
               </ThemedText>
               {showRoman && frage.optionenRoman?.[i] && frage.optionenRoman[i] !== option.label ? (
-                <ThemedText type="small" themeColor="textSecondary">{frage.optionenRoman[i]}</ThemedText>
+                <ThemedText
+                  type="small"
+                  themeColor={gewaehlt !== null && i === frage.correctIndex ? 'accentText' : 'textSecondary'}>
+                  {frage.optionenRoman[i]}
+                </ThemedText>
               ) : null}
             </ThemedView>
           </Pressable>

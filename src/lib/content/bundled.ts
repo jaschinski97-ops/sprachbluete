@@ -73,6 +73,53 @@ export function mediaFromPacks(): boolean {
   return Platform.OS !== 'web' && Object.keys(CONTENT_ASSETS).length === 0;
 }
 
+function configuredWebBaseUrl(): string | null {
+  try {
+    // Lazy-Require (wie packs/config.ts): expo-constants ist im Node-Test nicht immer geladen.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const modul = require('expo-constants') as {
+      expoConfig?: { experiments?: { baseUrl?: unknown } } | null;
+      default?: { expoConfig?: { experiments?: { baseUrl?: unknown } } | null };
+    };
+    const raw = (modul.default ?? modul).expoConfig?.experiments?.baseUrl;
+    return typeof raw === 'string' && raw.trim().length > 0 ? raw.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+function webContentUrl(asset: string): string {
+  const origin =
+    window.location.origin && window.location.origin !== 'null'
+      ? window.location.origin.replace(/\/+$/, '')
+      : '';
+  const configured = configuredWebBaseUrl();
+  if (configured) {
+    if (configured === '/') {
+      return origin ? `${origin}/content/${asset}` : `/content/${asset}`;
+    }
+    if (/^https?:\/\//i.test(configured)) {
+      return `${configured.replace(/\/+$/, '')}/content/${asset}`;
+    }
+    if (configured === '.' || configured === './') {
+      return `content/${asset}`;
+    }
+    const basePath = `/${configured.replace(/^\/+|\/+$/g, '')}`;
+    return origin ? `${origin}${basePath}/content/${asset}` : `${basePath}/content/${asset}`;
+  }
+  const baseHref =
+    typeof document !== 'undefined'
+      ? document.querySelector?.('base')?.getAttribute?.('href')?.trim()
+      : undefined;
+  if (baseHref) {
+    const fallbackBase = window.location.href || (origin ? `${origin}/` : undefined);
+    if (fallbackBase) {
+      return new URL(`content/${asset}`, new URL(baseHref, fallbackBase)).toString();
+    }
+  }
+  return origin ? `${origin}/content/${asset}` : `content/${asset}`;
+}
+
 export async function bundledAssetUri(kind: 'audio' | 'images', id: string): Promise<string | null> {
   const entry = bundledEntry(kind, id);
   if (!entry?.asset) return null;
@@ -86,7 +133,7 @@ export async function bundledAssetUri(kind: 'audio' | 'images', id: string): Pro
   // Auslieferungs-Gate in `resolveClipUri` sind von diesem Weg nicht
   // berührt.
   if (Platform.OS === 'web' && typeof window !== 'undefined') {
-    return `${window.location.origin}/content/${entry.asset}`;
+    return webContentUrl(entry.asset);
   }
   const moduleId = CONTENT_ASSETS[entry.asset];
   if (moduleId === undefined) return null;

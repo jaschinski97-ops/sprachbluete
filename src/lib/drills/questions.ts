@@ -619,10 +619,14 @@ export function buildDeutschLesenQuestion(
     : entry.german.split(',')[0].trim();
   const correct = entry.term;
   const foreign = shuffled(
-    pool
-      .filter((other) => other.id !== entry.id)
-      .map((other) => other.term)
-      .filter((term) => term !== correct),
+    [
+      ...new Set(
+        pool
+          .filter((other) => other.id !== entry.id)
+          .map((other) => other.term)
+          .filter((term) => term !== correct && term.trim().length > 0)
+      ),
+    ],
     random
   ).slice(0, 3);
 
@@ -693,7 +697,7 @@ export function buildIrregularPastQuestion(
         pool
           .filter((other) => other.id !== entry.id && other.englishVerb?.irregular)
           .map((other) => other.englishVerb!.past)
-          .filter((form) => form !== correct)
+          .filter((form): form is string => Boolean(form) && form !== correct)
       ),
     ],
     random

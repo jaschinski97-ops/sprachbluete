@@ -93,6 +93,21 @@ describe('Bild-IDs je Begriff', () => {
     expect(imageOrphanedBy({ ...shared, id: 'concept-apple-th', language: 'th' }, new Set(['ki-th-apple']), WORDS)).toBe(true);
     expect(imageOrphanedBy({ id: 'ki-th-apple', vocabId: 'ki-th-apple' }, new Set(['ki-th-apple']), WORDS)).toBe(true);
   });
+
+  test('D-7: nicht konkrete Wörter halten kein Begriffsbild am Leben, undefined bleibt kompatibel', () => {
+    const shared = { id: 'concept-apple', vocabId: 'ki-th-apple', concept: 'c:apple' };
+    const mitAbstrakt = [
+      { id: 'ki-th-apple', concept: 'c:apple', language: 'th', isConcrete: true },
+      { id: 'ki-en-apple-abstract', concept: 'c:apple', language: 'en', isConcrete: false },
+    ];
+    expect(imageOrphanedBy(shared, new Set(['ki-th-apple']), mitAbstrakt)).toBe(true);
+
+    const ohneFlag = [
+      { id: 'ki-th-apple', concept: 'c:apple', language: 'th' },
+      { id: 'ki-en-apple', concept: 'c:apple', language: 'en' },
+    ];
+    expect(imageOrphanedBy(shared, new Set(['ki-th-apple']), ohneFlag)).toBe(false);
+  });
 });
 
 describe('Planung je Begriff', () => {

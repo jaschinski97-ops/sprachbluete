@@ -8,7 +8,7 @@ import { readMeta, writeMeta } from '@/lib/repository';
 import { VOCABULARY_TH } from '@/test-fixtures/legacy-vocabulary';
 import { UI_LANGUAGES } from '@/lib/i18n/types';
 
-const mockDeliver = jest.fn(async () => {});
+const mockDeliver = jest.fn(async (..._args: unknown[]) => {});
 const mockFlush = jest.fn(async () => {});
 const mockFinish = jest.fn(async () => 0);
 jest.mock('./content-client', () => ({
@@ -267,6 +267,103 @@ test('a word without a usable concept is sorted out before the paid check', asyn
     expect(lauf.complete).toHaveBeenCalledTimes(1);
     await act(async () => { tree.unmount(); });
   } finally {
+    jest.useRealTimers();
+  }
+});
+
+test('D-5/D-6/D-14: Objekt-Guard, 64-Bit-Hash, abgelehnte Helper-Einträge, frischer Bestand und letzter Lauf', async () => {
+  jest.useFakeTimers();
+  const speicher = new Map<string, string>();
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: { getItem: (k: string) => speicher.get(k) ?? null, setItem: (k: string, v: string) => { speicher.set(k, v); } },
+  });
+  const { startAutomaticDelivery } = jest.requireMock('./content-client') as { startAutomaticDelivery: jest.Mock };
+  const origDelivery = startAutomaticDelivery.getMockImplementation();
+  let abgelehntCallback: ((liste: { id: string; reason: string }[]) => void) | undefined;
+  const rejectedList: { id: string; reason: string }[] = [];
+  let lieferung = 0;
+  let vokabelBestand: { id: string; language: string; term: string; german: string; concept: string; learningStage: string }[] = [];
+  startAutomaticDelivery.mockImplementation(async (_onDelivered?: unknown, onRejected?: (liste: { id: string; reason: string }[]) => void) => {
+    abgelehntCallback = onRejected;
+    return {
+      deliver: async (_kind: string, doc: { id: string; language: string; term: string; german: string; concept: string; learningStage: string }) => {
+        lieferung += 1;
+        if (lieferung === 1) {
+          rejectedList.push({ id: doc.id, reason: 'Ton-Prüfung fehlgeschlagen' });
+          abgelehntCallback?.([...rejectedList]);
+          return;
+        }
+        mockDeliver(_kind, doc);
+        vokabelBestand = [...vokabelBestand, doc];
+      },
+      flush: mockFlush,
+      finish: mockFinish,
+      failed: false,
+      get rejected() { return [...rejectedList]; },
+    };
+  });
+  const lauf = completeMitLoopStopp();
+  jest.mocked(createTextClient).mockReturnValue({ provider: 'gemini', model: 'test', complete: lauf.complete } as never);
+  jest.mocked(studioRequest).mockImplementation(async (path: string) => (path === '/vocabulary' ? { woerter: vokabelBestand } : {}) as never);
+  jest.mocked(readMeta).mockImplementation(async () => null);
+  mockDeliver.mockClear();
+  let tree!: ReactTestRenderer;
+  let run!: Promise<void>;
+  try {
+    await act(async () => { tree = create(<VocabZieleCard onFinished={() => {}} />); });
+    await act(async () => {
+      run = tree.root.findAllByType(Button).find(node => node.props.label === 'Fehlende Wörter erzeugen …')!.props.onPress();
+    });
+    const w1 = kiWort(VOCABULARY_TH[0], 'c:first_word');
+    const w2 = kiWort(VOCABULARY_TH[1], 'c:second_word');
+    await act(async () => { lauf.answer({ text: JSON.stringify({ woerter: [null, 'kaputt', w1, w2] }), model: 'test' }); });
+    await act(async () => { lauf.answer(durchgelassen(2)); });
+    await act(async () => { lauf.answer(durchgelassen(2)); });
+    await act(async () => { await run; });
+    const geliefert = (mockDeliver.mock.calls[0] as unknown as [string, { id: string }])[1];
+    expect(geliefert.id).toMatch(/^ki-th-[0-9a-f]{16}$/);
+    const json = JSON.stringify(tree.toJSON());
+    expect(json).toContain('2 aussortiert');
+    expect(json).toContain('1 erzeugt');
+    expect(json).toContain('Ton-Prüfung fehlgeschlagen');
+    expect(json).toContain('Bestand: Thai 1');
+    const gemerkt = JSON.parse(speicher.get('studio-letzter-lauf') ?? '{}') as { text?: string };
+    expect(gemerkt.text).toContain('Bestand: Thai 1');
+    expect(gemerkt.text).toContain('Ton-Prüfung fehlgeschlagen');
+    await act(async () => { tree.unmount(); });
+  } finally {
+    if (origDelivery) startAutomaticDelivery.mockImplementation(origDelivery);
+    delete (globalThis as { localStorage?: unknown }).localStorage;
+    jest.useRealTimers();
+  }
+});
+
+test('D-6: Tageslimit (HTTP 429 PerDay) stoppt den Lauf sofort und merkt das Ergebnis', async () => {
+  jest.useFakeTimers();
+  const speicher = new Map<string, string>();
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: { getItem: (k: string) => speicher.get(k) ?? null, setItem: (k: string, v: string) => { speicher.set(k, v); } },
+  });
+  const limitFehler = new Error('HTTP 429: Quota exceeded, requests per day limit exceeded. Please retry in 2h.');
+  const complete = jest.fn(async () => { throw limitFehler; });
+  jest.mocked(createTextClient).mockReturnValue({ provider: 'gemini', model: 'test', complete } as never);
+  jest.mocked(studioRequest).mockImplementation(async (path: string) => (path === '/vocabulary' ? { woerter: [] } : {}) as never);
+  jest.mocked(readMeta).mockImplementation(async () => null);
+  let tree!: ReactTestRenderer;
+  try {
+    await act(async () => { tree = create(<VocabZieleCard onFinished={() => {}} />); });
+    await act(async () => {
+      await tree.root.findAllByType(Button).find(node => node.props.label === 'Fehlende Wörter erzeugen …')!.props.onPress();
+    });
+    expect(complete).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(tree.toJSON())).toContain('Tageslimit des Anbieters erreicht');
+    const gemerkt = JSON.parse(speicher.get('studio-letzter-lauf') ?? '{}') as { text?: string };
+    expect(gemerkt.text).toContain('Tageslimit des Anbieters erreicht');
+    await act(async () => { tree.unmount(); });
+  } finally {
+    delete (globalThis as { localStorage?: unknown }).localStorage;
     jest.useRealTimers();
   }
 });

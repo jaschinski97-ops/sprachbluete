@@ -14,19 +14,40 @@
 /** Wie viele Rückwärts-Versuche die Rettung maximal unternimmt. */
 const RETTUNGS_VERSUCHE = 60;
 
+/** Extrahiert JSON aus einem Markdown-Codeblock (auch mit Prosa davor/danach), sonst den getrimmten Rohtext. */
+export function jsonAusText(roh: string): string {
+  const getrimmt = roh.trim();
+  if (getrimmt.startsWith('{') || getrimmt.startsWith('[')) return getrimmt;
+  const jsonBlock = /```json\s*([\s\S]*?)```/i.exec(roh);
+  if (jsonBlock) return jsonBlock[1].trim();
+  const block = /```\s*([\s\S]*?)```/.exec(roh);
+  if (block) return block[1].trim();
+  const offen = /```(?:json)?\s*([\s\S]*)$/i.exec(roh);
+  if (offen) return offen[1].trim();
+  return getrimmt;
+}
+
 export function listeAusAntwort(roh: string): { woerter: unknown[]; abgeschnitten: boolean } {
-  const text = roh.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim();
+  const text = jsonAusText(roh);
   try {
-    const geparst = JSON.parse(text) as { woerter?: unknown };
-    if (!Array.isArray(geparst.woerter)) throw Error('Antwort enthält keine "woerter"-Liste.');
-    return { woerter: geparst.woerter, abgeschnitten: false };
+    const geparst: unknown = JSON.parse(text);
+    if (
+      geparst === null ||
+      typeof geparst !== 'object' ||
+      Array.isArray(geparst) ||
+      !Array.isArray((geparst as { woerter?: unknown }).woerter)
+    ) {
+      throw Error('Antwort enthält keine "woerter"-Liste.');
+    }
+    return { woerter: (geparst as { woerter: unknown[] }).woerter, abgeschnitten: false };
   } catch (fehler) {
     // Eine VOLLSTÄNDIGE Antwort ohne woerter-Liste ist ein echter Vertragsbruch
     // und wird nicht „gerettet" — nur abgeschnittene Antworten schonen wir.
     if (fehler instanceof Error && fehler.message.includes('keine "woerter"')) throw fehler;
   }
 
-  const listenStart = text.indexOf('[');
+  const schluesselMatch = /"woerter"\s*:\s*\[/.exec(text);
+  const listenStart = schluesselMatch ? schluesselMatch.index + schluesselMatch[0].length - 1 : text.indexOf('[');
   const objektStart = listenStart === -1 ? -1 : text.lastIndexOf('{', listenStart);
   if (objektStart === -1) throw Error('Antwort enthält keine "woerter"-Liste.');
   let versuche = 0;

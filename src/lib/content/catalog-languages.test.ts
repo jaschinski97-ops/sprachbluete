@@ -259,6 +259,178 @@ test('Zeitüberschreitung nach 10 s statt ewigem Splash', async () => {
   }
 });
 
+test('P-7: verspätete Antwort nach Timeout überschreibt keinen neueren Stand', async () => {
+  jest.useFakeTimers();
+  try {
+    let resolveStale!: (value: { text: string; assetMs: number; readMs: number }) => void;
+    let firstCall = true;
+    const read: Reader = (moduleId) => {
+      if (moduleId === MODULES.th.base && firstCall) {
+        firstCall = false;
+        return new Promise((resolve) => { resolveStale = resolve; });
+      }
+      return readFixture(moduleId);
+    };
+    const app = appBuild(read);
+    const staleLoad = app.languages.ensureLanguages(['th']);
+    jest.advanceTimersByTime(app.languages.LOAD_TIMEOUT_MS);
+    await expect(staleLoad).rejects.toThrow(/länger als 10 s/);
+    expect(app.state.isLanguageLoaded('th')).toBe(false);
+
+    // Neuer UI-Wechsel + erneutes Laden mit 'zh' gewinnen.
+    await app.languages.setCatalogUiLanguage('zh');
+    await app.languages.ensureLanguages(['th']);
+    const before = app.vocabulary.activeVocabularyFor('th').find((entry) => entry.id === firstThai.id)!;
+    expect(before.translations).toEqual({ en: 'hello', zh: '你好' });
+
+    // Die verspätete Basis-Antwort des ersten Versuchs (nur 'en') kommt jetzt zurück.
+    resolveStale(await readFixture(MODULES.th.base));
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const after = app.vocabulary.activeVocabularyFor('th').find((entry) => entry.id === firstThai.id)!;
+    expect(after.translations).toEqual({ en: 'hello', zh: '你好' });
+    expect(app.state.isLanguageLoaded('th')).toBe(true);
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+test('P-7: späte Basis-Antwort nach Timeout installiert keine ungeladene Sprache', async () => {
+  jest.useFakeTimers();
+  try {
+    let resolveStale!: (value: { text: string; assetMs: number; readMs: number }) => void;
+    const read: Reader = (moduleId) => (
+      moduleId === MODULES.th.base
+        ? new Promise((resolve) => { resolveStale = resolve; })
+        : readFixture(moduleId)
+    );
+    const app = appBuild(read);
+    const staleLoad = app.languages.ensureLanguages(['th']);
+    jest.advanceTimersByTime(app.languages.LOAD_TIMEOUT_MS);
+    await expect(staleLoad).rejects.toThrow(/länger als 10 s/);
+
+    resolveStale(await readFixture(MODULES.th.base));
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(app.state.isLanguageLoaded('th')).toBe(false);
+    expect(app.vocabulary.activeVocabularyFor('th')).toEqual([]);
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+test('P-7: setCatalogUiLanguage stellt activeUi erst nach erfolgreichem Laden um und verwirft späte Teile', async () => {
+  jest.useFakeTimers();
+  try {
+    let resolveLatePart!: (value: { text: string; assetMs: number; readMs: number }) => void;
+    const read = jest.fn<ReturnType<Reader>, Parameters<Reader>>((moduleId) => {
+      if (moduleId === MODULES.th.translations.zh) {
+        return new Promise((resolve) => { resolveLatePart = resolve; });
+      }
+      return readFixture(moduleId);
+    });
+    const app = appBuild(read);
+    await app.languages.ensureLanguages(['th']);
+
+    const switchZh = app.languages.setCatalogUiLanguage('zh');
+    // erst warten, bis pending.values() abgeschlossen ist und readPart gestartet wurde
+    await Promise.resolve();
+    await Promise.resolve();
+    jest.advanceTimersByTime(app.languages.LOAD_TIMEOUT_MS);
+    await expect(switchZh).rejects.toThrow(/länger als 10 s/);
+
+    // Späte Teil-Antwort darf weder activeUi noch geladene Dokumente verändern.
+    resolveLatePart(await readFixture(MODULES.th.translations.zh));
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const word = app.vocabulary.activeVocabularyFor('th').find((entry) => entry.id === firstThai.id)!;
+    expect(word.translations).toEqual({ en: 'hello' });
+
+    read.mockClear();
+    await app.languages.ensureLanguages(['es']);
+    expect(read.mock.calls.map(([id]) => id).sort((a, b) => a - b)).toEqual(
+      [MODULES.es.base, MODULES.es.translations.en].sort((a, b) => a - b)
+    );
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+test('P-7: paralleles ensureLanguages während setCatalogUiLanguage erhält ebenfalls die neue App-Sprache', async () => {
+  let resolveFirstZh!: (value: { text: string; assetMs: number; readMs: number }) => void;
+  let notifyZhStarted!: () => void;
+  const zhStarted = new Promise<void>((resolve) => { notifyZhStarted = resolve; });
+  let blockThZh = true;
+  const read = jest.fn<ReturnType<Reader>, Parameters<Reader>>((moduleId) => {
+    if (moduleId === MODULES.th.translations.zh && blockThZh) {
+      blockThZh = false;
+      notifyZhStarted();
+      return new Promise((resolve) => { resolveFirstZh = resolve; });
+    }
+    return readFixture(moduleId);
+  });
+  const app = appBuild(read);
+  await app.languages.ensureLanguages(['th']);
+
+  const switchZh = app.languages.setCatalogUiLanguage('zh');
+  await zhStarted;
+
+  // Paralleles Laden von 'es' beginnt noch mit altem activeUi ('en').
+  await app.languages.ensureLanguages(['es']);
+  resolveFirstZh(await readFixture(MODULES.th.translations.zh));
+  await switchZh;
+
+  // Beide Sprachen haben 'zh' erhalten, ohne th-zh doppelt zu lesen.
+  const word = app.vocabulary.activeVocabularyFor('th').find((entry) => entry.id === firstThai.id)!;
+  expect(word.translations).toEqual({ en: 'hello', zh: '你好' });
+  expect(read.mock.calls.filter(([id]) => id === MODULES.th.translations.zh)).toHaveLength(1);
+  expect(read).toHaveBeenCalledWith(MODULES.es.translations.zh);
+
+  // Zweiter Aufruf liest es-zh nicht erneut -> 'zh' ist auf 'es' bereits eingemerged.
+  read.mockClear();
+  await app.languages.setCatalogUiLanguage('zh');
+  expect(read).not.toHaveBeenCalled();
+});
+
+test('P-7: während setCatalogUiLanguage entladene und neu geladene Sprache erhält die neue App-Sprache', async () => {
+  let resolveFirstZh!: (value: { text: string; assetMs: number; readMs: number }) => void;
+  let notifyZhStarted!: () => void;
+  const zhStarted = new Promise<void>((resolve) => { notifyZhStarted = resolve; });
+  let blockThZh = true;
+  const read = jest.fn<ReturnType<Reader>, Parameters<Reader>>((moduleId) => {
+    if (moduleId === MODULES.th.translations.zh && blockThZh) {
+      blockThZh = false;
+      notifyZhStarted();
+      return new Promise((resolve) => { resolveFirstZh = resolve; });
+    }
+    return readFixture(moduleId);
+  });
+  const app = appBuild(read);
+  await app.languages.ensureLanguages(['th']);
+
+  const switchZh = app.languages.setCatalogUiLanguage('zh');
+  await zhStarted;
+
+  // 'th' wird verdrängt und noch mit altem activeUi ('en') neu geladen.
+  await app.languages.ensureLanguages(['es', 'de']);
+  expect(app.state.isLanguageLoaded('th')).toBe(false);
+  await app.languages.ensureLanguages(['th']);
+  expect(app.state.isLanguageLoaded('th')).toBe(true);
+
+  resolveFirstZh(await readFixture(MODULES.th.translations.zh));
+  await switchZh;
+
+  const word = app.vocabulary.activeVocabularyFor('th').find((entry) => entry.id === firstThai.id)!;
+  expect(word.translations).toEqual({ en: 'hello', zh: '你好' });
+  expect(read.mock.calls.filter(([id]) => id === MODULES.th.translations.zh)).toHaveLength(2);
+});
+
 test('Fällig-Zahlen ungeladener Ziele: lesend gleich wie anlegend, ohne Karten zu schreiben', async () => {
   const app = appBuild();
   await app.languages.ensureLanguages(['th']);

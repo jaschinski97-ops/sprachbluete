@@ -42,7 +42,8 @@ const mockRecording = { samples: new Float32Array(8000), sampleRate: 8000, durat
 const mockStop = jest.fn(async () => mockRecording);
 let mockOptions: { maxDurationMs?: number; allowPlayback?: boolean };
 jest.mock('@/lib/audio', () => ({ playPronunciationWithStatus: (...args: unknown[]) => mockPlay(...args as []),
-  stopPronunciation: () => mockStopAudio(), isLanguageAvailable: () => mockAvailable(), hasPronunciationClip: () => mockClip() }));
+  stopPronunciation: () => mockStopAudio(), isLanguageAvailable: () => mockAvailable(), hasPronunciationClip: () => mockClip(),
+  registerExternalPlaybackStopper: jest.fn(), stopBuiltInPlayback: jest.fn(async () => {}) }));
 jest.mock('@/hooks/use-microphone-capture', () => ({ useMicrophoneCapture: (options: typeof mockOptions): MicrophoneCaptureController => {
   mockOptions = options;
   return { status: 'idle', isRecording: false, elapsedMs: 0, lastCapture: null, error: null,

@@ -9,7 +9,7 @@ import { ohneWortabstand } from './languages/definitions';
 import { isLearningStage, type LearningStage } from './learning-stages';
 import { poolWoerterDerSzene } from './reading-texts';
 import { readMeta, writeMeta } from './repository';
-import type { DataStore } from './storage';
+import { getStore, withStoreLock, type DataStore } from './storage';
 import { writingCandidates } from './writing/prompt';
 
 export const CHAPTER_WORDS = 20;
@@ -139,11 +139,14 @@ export async function markStepPractised(
   step: string,
   store?: DataStore
 ): Promise<string[]> {
-  const before = await practisedSteps(direction, chapterId, store);
-  if (before.includes(step)) return before;
-  const after = [...before, step];
-  await writeMeta(stepsKey(direction, chapterId), after, store);
-  return after;
+  const db = store ?? (await getStore());
+  return withStoreLock(db, async () => {
+    const before = await practisedSteps(direction, chapterId, db);
+    if (before.includes(step)) return before;
+    const after = [...before, step];
+    await writeMeta(stepsKey(direction, chapterId), after, db);
+    return after;
+  });
 }
 
 export async function finishChapter(

@@ -27,7 +27,9 @@ import {
 } from '@/lib/content/kreuzpruefung';
 import { loadApiKey } from '@/lib/api-key';
 import { clearContentSelection, startAutomaticDelivery, studioRequest } from './content-client';
+import { abgelehntZeile, merkeLetztenLauf } from './last-run';
 import { Drossel, MAX_PARALLEL, parallelFuer, standardParallel } from '@/lib/generation/drossel';
+import { mitTageslimit, neuerTageslimitStand, tageslimitMeldung, type TageslimitStand } from '@/lib/generation/tageslimit';
 import { readMeta, writeMeta } from '@/lib/repository';
 import {
   pruefeVocabDoc,
@@ -123,14 +125,21 @@ function paketUsd(modell: string, inputTokens: number, outputTokens: number): nu
 
 const usdText = (usd: number) => `${usd.toFixed(2).replace('.', ',')} $`;
 
-/** Sieben Zeichen stabiler Hash für KI-Vokabel-IDs. */
-function kurzHash(text: string): string {
-  let h1 = 0x811c9dc5;
-  for (let i = 0; i < text.length; i++) {
-    h1 ^= text.charCodeAt(i);
-    h1 = Math.imul(h1, 0x01000193) >>> 0;
+/**
+ * FNV-1a, zweimal mit verschiedenem Startwert → 64 Bit als 16 Hex-Zeichen
+ * für KI-Vokabel-IDs (wie `clipIdFor` in `src/lib/clips/types.ts`).
+ */
+function fnv1a(text: string, seed: number): string {
+  let hash = seed >>> 0;
+  for (const char of text) {
+    hash ^= char.codePointAt(0)!;
+    hash = Math.imul(hash, 0x01000193) >>> 0;
   }
-  return h1.toString(16).padStart(8, '0').slice(0, 8);
+  return hash.toString(16).padStart(8, '0');
+}
+
+function kurzHash(text: string): string {
+  return `${fnv1a(text, 0x811c9dc5)}${fnv1a(text, 0x9747b28c)}`;
 }
 
 /**
@@ -287,12 +296,14 @@ export function VocabZieleCard({ onFinished, onRunningChange, blocked = false }:
   const { t } = useLocale();
   const [stage, setStage] = useState<LearningStage>('beginner');
   const deliveryRef = useRef<Awaited<ReturnType<typeof startAutomaticDelivery>> | null>(null);
+  const rejectedRef = useRef<{ id: string; reason: string }[]>([]);
   const [sprache, setSprache] = useState<VocabSprache>('th');
   const [alleSprachen, setAlleSprachen] = useState(false);
   const [ziele, setZiele] = useState<Partial<Record<string, number>>>({});
   /** Für welche Stufe `ziele` geladen ist — vorher startet kein Lauf. */
   const [zieleStufe, setZieleStufe] = useState<LearningStage | null>(null);
   const [bestand, setBestand] = useState<Partial<Record<string, number>> | null>(null);
+  const bestandRef = useRef<Partial<Record<string, number>> | null>(null);
   // 20 statt 50 (24.10.2026): Mit dem Satz in 20 App-Sprachen ist jedes Wort
   // rund dreimal so lang; 50 Wörter sprengten die Ausgabegrenze je Aufruf.
   const [paketText, setPaketText] = useState('20');
@@ -326,9 +337,16 @@ export function VocabZieleCard({ onFinished, onRunningChange, blocked = false }:
   }, []);
 
   const ladeBestand = useCallback(async (): Promise<StudioBestand> => {
-    const bestand = await leseStudioBestand();
-    setBestand(Object.fromEntries(SPRACHEN.map(({code}) => [code, bestand.dokumente.filter(d => d.language === code && (d.learningStage ?? 'beginner') === stage).length])));
-    return bestand;
+    const studioBestand = await leseStudioBestand();
+    const zahlenFuerStufe = Object.fromEntries(
+      SPRACHEN.map(({ code }) => [
+        code,
+        studioBestand.dokumente.filter((d) => d.language === code && (d.learningStage ?? 'beginner') === stage).length,
+      ])
+    );
+    bestandRef.current = zahlenFuerStufe;
+    setBestand(zahlenFuerStufe);
+    return studioBestand;
   }, [stage]);
 
   useEffect(() => {
@@ -378,7 +396,8 @@ export function VocabZieleCard({ onFinished, onRunningChange, blocked = false }:
     tick: (term: string, ausgang: 'ok' | 'failed' | 'skipped') => void,
     status: (text: string) => void,
     /** Eine Drossel je Anbieter, geteilt über alle Sprachen des Laufs (Turbo). */
-    drosselFuer: (anbieter: ProviderId) => Drossel
+    drosselFuer: (anbieter: ProviderId) => Drossel,
+    limit: TageslimitStand
   ): Promise<LaufErgebnis | null> => {
       const label = SPRACHEN.find(sprache => sprache.code === code)?.label ?? code;
       status(`${label}: Bestand wird geladen …`);
@@ -418,14 +437,20 @@ export function VocabZieleCard({ onFinished, onRunningChange, blocked = false }:
       const verbrauch = { usd: 0 };
       // Turbo (23.10.2026): Jeder Aufruf läuft durch die Drossel seines
       // Anbieters — parallel bis zur eingestellten Zahl, bei 429 gebremst.
-      const zaehl = (basis: TextClient): TextClient => ({
-        ...basis,
-        complete: async (request) => {
-          const antwort = await drosselFuer(basis.provider).lauf(() => basis.complete(request));
-          if (antwort.usage && !basis.provider.startsWith('local-')) verbrauch.usd += paketUsd(basis.model, antwort.usage.inputTokens, antwort.usage.outputTokens);
-          return antwort;
-        },
-      });
+      const zaehl = (basis: TextClient): TextClient => {
+        const begrenzt = mitTageslimit(
+          { generate: (request: Parameters<TextClient['complete']>[0]) => drosselFuer(basis.provider).lauf(() => basis.complete(request)) },
+          limit
+        );
+        return {
+          ...basis,
+          complete: async (request) => {
+            const antwort = await begrenzt.generate(request);
+            if (antwort.usage && !basis.provider.startsWith('local-')) verbrauch.usd += paketUsd(basis.model, antwort.usage.inputTokens, antwort.usage.outputTokens);
+            return antwort;
+          },
+        };
+      };
 
       // Bestand + Stage + Blacklist VOR dem Erzeugungsaufruf lesen — die
       // Ausschlussliste im Prompt muss auch Stage-Wörter kennen, sonst
@@ -480,8 +505,14 @@ export function VocabZieleCard({ onFinished, onRunningChange, blocked = false }:
       // sofort raus, die übrigen Kandidaten gehen als PAKET in die Prüfung.
       const kandidaten: { eintrag: VocabEntry; schluessel: string }[] = [];
       for (const rohEintrag of woerter) {
+        if (!rohEintrag || typeof rohEintrag !== 'object' || Array.isArray(rohEintrag)) {
+          resultat.aussortiert += 1;
+          protokoll.push({ kind: 'schema', language: code, gruende: ['Eintrag in woerter[] ist kein Objekt.'] });
+          tick('', 'skipped');
+          continue;
+        }
         const kandidat = rohEintrag as Record<string, unknown>;
-        const term = String(kandidat.term ?? '');
+        const term = typeof kandidat.term === 'string' ? kandidat.term : '';
         const schluessel = vocabSchluessel(term, code);
         if (!term || vorhandenSchluessel.has(schluessel) || laufSchluessel.has(schluessel)) {
           resultat.duplikate += 1;
@@ -556,6 +587,7 @@ export function VocabZieleCard({ onFinished, onRunningChange, blocked = false }:
       let pruefFertig = 0;
       status(`${label}: Prüfung läuft (${pruefPakete.length} ${pruefPakete.length === 1 ? 'Paket' : 'Pakete'} gleichzeitig) — ${pruefModellFuer(checkProvider)} prüft ${kandidaten.length} Wörter …`);
       const pruefErgebnisse = await Promise.all(pruefPakete.map(async (paket, index) => {
+        if (limit.erreicht) return null;
         try {
           const resultate = await pruefeVocabKreuzBatch(
             paket.map((kandidat) => kandidat.eintrag),
@@ -608,8 +640,18 @@ export function VocabZieleCard({ onFinished, onRunningChange, blocked = false }:
           try {
             status(`${label}: „${eintrag.term}“ wird gespeichert …`);
             if (!deliveryRef.current) throw Error(t('studio.deliveryFailed'));
+            const abgelehntVorher = (deliveryRef.current.rejected ?? rejectedRef.current).length;
             await deliveryRef.current.deliver('vocabulary', { ...eintrag });
             await deliveryRef.current.flush();
+            const abgelehntDanach = deliveryRef.current.rejected ?? rejectedRef.current;
+            const abgelehntEintrag = abgelehntDanach
+              .slice(abgelehntVorher)
+              .find((item) => item.id === eintrag.id);
+            if (abgelehntEintrag) {
+              resultat.fehler.push(`${eintrag.term}: Helper abgelehnt (${abgelehntEintrag.reason})`);
+              tick(eintrag.term, 'failed');
+              continue;
+            }
           } catch (error) {
             resultat.fehler.push(`${eintrag.term}: ${error instanceof Error ? error.message : String(error)}`);
             tick(eintrag.term, 'failed');
@@ -666,8 +708,10 @@ export function VocabZieleCard({ onFinished, onRunningChange, blocked = false }:
         };
       });
     };
+    const limit = neuerTageslimitStand();
+    rejectedRef.current = [];
     try {
-      deliveryRef.current = await startAutomaticDelivery();
+      deliveryRef.current = await startAutomaticDelivery(undefined, (liste) => { rejectedRef.current = liste; });
       const codes = alleSprachen ? [...aktiveSprachen] : [sprache];
       // Eine Drossel je Anbieter für den ganzen Lauf: Erzeuger und Prüfer
       // desselben Kontos teilen sich das Ratenlimit.
@@ -698,11 +742,12 @@ export function VocabZieleCard({ onFinished, onRunningChange, blocked = false }:
         const status = statusFuer(code);
         const label = SPRACHEN.find((eintrag) => eintrag.code === code)?.label ?? code;
         for (let paketNummer = 1; ; paketNummer++) {
+          if (limit.erreicht) break;
           if (deliveryRef.current?.failed) throw Error(t('studio.deliveryFailed'));
           status(`${label}: Paket ${paketNummer} — bisher ${usdText(gesamt.usd)} geschätzt …`);
           let teil: LaufErgebnis | null;
           try {
-            teil = await laufeFuer(code, tick, status, drosselFuer);
+            teil = await laufeFuer(code, tick, status, drosselFuer, limit);
           } catch (error) {
             // Hart gescheitert (Schlüssel, Netz, Verstümmelung) — das nächste
             // Paket DIESER Sprache würde genauso enden: weiter zur nächsten.
@@ -716,6 +761,7 @@ export function VocabZieleCard({ onFinished, onRunningChange, blocked = false }:
           }
           gesamt.fehler.push(...teil.fehler);
           gesamt.usd += teil.usd;
+          if (limit.erreicht) break;
           if (teil.erzeugt > 0) {
             // Die einzeln bestätigten Wörter vor dem nächsten Paket zählen.
             status(`${label}: ${teil.erzeugt} Wörter werden in den Grundstock übernommen …`);
@@ -737,13 +783,18 @@ export function VocabZieleCard({ onFinished, onRunningChange, blocked = false }:
           }
         }
       }));
+      const abgelehnte = deliveryRef.current?.rejected ?? rejectedRef.current;
       await deliveryRef.current?.finish();
       deliveryRef.current = null;
+      const abgelehntHinweis = abgelehntZeile(abgelehnte);
+      if (abgelehntHinweis) fehler.unshift(abgelehntHinweis);
+      if (limit.erreicht) fehler.unshift(tageslimitMeldung(limit));
       onFinished();
       setErgebnis(gesamt);
       setLaufFehler(fehler);
+      const aktuellerBestand = bestandRef.current;
       const verteilung = codes
-        .map((code) => `${SPRACHEN.find((eintrag) => eintrag.code === code)?.label ?? code} ${bestand?.[code] ?? '…'}`)
+        .map((code) => `${SPRACHEN.find((eintrag) => eintrag.code === code)?.label ?? code} ${aktuellerBestand?.[code] ?? '…'}`)
         .join(' · ');
       const gruende = [
         ohneFortschrittIn.length > 0 ? `kein Fortschritt bei ${ohneFortschrittIn.join(', ')} (Thema wechseln hilft)` : '',
@@ -754,17 +805,24 @@ export function VocabZieleCard({ onFinished, onRunningChange, blocked = false }:
       const logHinweis = (gesamt.kreuzAbgelehnt + gesamt.aussortiert + gesamt.schwarzgelistet) > 0
         ? ' · Einzelheiten je abgelehntem Wort: pipeline/logs/studio-failures.ndjson'
         : '';
-      if (pakete === 0 && fehler.length === 0 && zielErreicht > 0) {
-        setMeldung('Das Ziel ist bereits erreicht — nichts zu erzeugen.');
-      } else {
-        setMeldung(
-          `Loop beendet: ${pakete} Paket/Pakete · ${gesamt.erzeugt} erzeugt · ${gesamt.kreuzGeprueft} kreuzgeprüft · ${gesamt.einfachGeprueft} einfach geprüft · ${gesamt.kreuzAbgelehnt} abgelehnt · ${gesamt.duplikate} Duplikate · ${gesamt.schwarzgelistet} Blacklist-Treffer · ${gesamt.aussortiert} aussortiert · Ausgaben geschätzt ${usdText(gesamt.usd)} — Bestand: ${verteilung}${gruende ? ` · ${gruende} — erneut drücken füllt den Rest` : ' · Ziel erreicht'}${logHinweis}${fehlerZusatz}`
-        );
-      }
+      const abgelehntExtra = abgelehntHinweis && fehler[0] !== abgelehntHinweis ? ` · ${abgelehntHinweis}` : '';
+      const endMeldung =
+        pakete === 0 && fehler.length === 0 && zielErreicht > 0
+          ? 'Das Ziel ist bereits erreicht — nichts zu erzeugen.'
+          : `Loop beendet: ${pakete} Paket/Pakete · ${gesamt.erzeugt} erzeugt · ${gesamt.kreuzGeprueft} kreuzgeprüft · ${gesamt.einfachGeprueft} einfach geprüft · ${gesamt.kreuzAbgelehnt} abgelehnt · ${gesamt.duplikate} Duplikate · ${gesamt.schwarzgelistet} Blacklist-Treffer · ${gesamt.aussortiert} aussortiert · Ausgaben geschätzt ${usdText(gesamt.usd)} — Bestand: ${verteilung}${abgelehntExtra}${gruende ? ` · ${gruende} — erneut drücken füllt den Rest` : limit.erreicht || fehler.length > 0 ? '' : ' · Ziel erreicht'}${logHinweis}${fehlerZusatz}`;
+      setMeldung(endMeldung);
+      merkeLetztenLauf(endMeldung);
     } catch (error) {
       const nachricht = error instanceof Error ? error.message : String(error);
-      setLaufFehler([nachricht]);
-      setMeldung(nachricht);
+      const abgelehntHinweis = abgelehntZeile(deliveryRef.current?.rejected ?? rejectedRef.current);
+      const voll = [
+        nachricht,
+        abgelehntHinweis,
+        limit.erreicht ? tageslimitMeldung(limit) : null,
+      ].filter(Boolean).join(' · ');
+      setLaufFehler([voll]);
+      setMeldung(voll);
+      merkeLetztenLauf(voll);
     } finally {
       if (deliveryRef.current) {
         try { await deliveryRef.current.finish(); } catch (error) { setLaufFehler(alt => [...alt, String(error)]); }
@@ -799,7 +857,7 @@ export function VocabZieleCard({ onFinished, onRunningChange, blocked = false }:
 
   return (
     <ThemedView type="backgroundElement" style={styles.card}>
-      <LearningStagePicker value={stage} onChange={value => { setBestand(null); setZiele({}); setZieleStufe(null); setStage(value); }} disabled={running || blocked} />
+      <LearningStagePicker value={stage} onChange={value => { bestandRef.current = null; setBestand(null); setZiele({}); setZieleStufe(null); setStage(value); }} disabled={running || blocked} />
       <ThemedText type="smallBold">Wortschatz — {t(STAGE_KEYS[stage])} · Zielgröße je Sprache und Stufe</ThemedText>
 
       <View style={styles.zeile}>

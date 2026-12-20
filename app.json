@@ -36,7 +36,6 @@
       [
         "expo-audio",
         {
-          "recordAudioAndroid": true,
           "microphonePermission": "The app uses the microphone only for the speaking exercises. The recording stays on this device; the analysis runs locally and sends no audio to any provider.",
           "enableBackgroundRecording": false,
           "enableBackgroundPlayback": false
@@ -52,7 +51,8 @@
           "microphonePermission": "The app uses the microphone only for the speaking exercises. The recording stays on this device; the analysis runs locally and sends no audio to any provider.",
           "speechRecognitionPermission": "The app recognises the words you say in the speaking exercises. Recognition runs on this device; no audio is sent to any provider."
         }
-      ]
+      ],
+      "./scripts/with-on-device-speech.cjs"
     ],
     "locales": {
       "en": {
@@ -81,6 +81,62 @@
           "NSMicrophoneUsageDescription": "แอปใช้ไมโครโฟนเฉพาะในแบบฝึกพูด เสียงที่บันทึกจะอยู่ในอุปกรณ์นี้เท่านั้น การวิเคราะห์ทำในเครื่องและไม่ส่งข้อมูลเสียงไปยังผู้ให้บริการใด",
           "NSSpeechRecognitionUsageDescription": "แอปจะจำคำที่คุณพูดในแบบฝึกพูด การจำเสียงทำงานบนอุปกรณ์นี้ และไม่ส่งข้อมูลเสียงไปยังผู้ให้บริการใด",
           "NSPhotoLibraryUsageDescription": "Sprachblüte ไม่เข้าถึงคลังรูปภาพของคุณ ส่วนประกอบของระบบที่ติดตั้งมาต้องมีคำอธิบายนี้"
+        }
+      },
+      "ar": {
+        "ios": {
+          "NSMicrophoneUsageDescription": "يستخدم التطبيق الميكروفون لتمارين التحدث فقط. يبقى التسجيل على هذا الجهاز؛ ويجري التحليل محليًا ولا يرسل أي بيانات صوتية إلى أي مزوّد.",
+          "NSSpeechRecognitionUsageDescription": "يتعرّف التطبيق على الكلمات التي تقولها في تمارين التحدث. يجري التعرّف على هذا الجهاز؛ ولا تُرسل أي بيانات صوتية إلى أي مزوّد.",
+          "NSPhotoLibraryUsageDescription": "لا يصل تطبيق Sprachblüte إلى مكتبة صورك. يتطلب مكوّن نظام مدمج هذا الوصف."
+        }
+      },
+      "zh": {
+        "ios": {
+          "NSMicrophoneUsageDescription": "本应用仅在口语练习中使用麦克风。录音留在此设备上；分析在本地进行，不会向任何提供商发送音频数据。",
+          "NSSpeechRecognitionUsageDescription": "本应用会在口语练习中识别你说出的词语。识别在此设备上完成，不会向任何提供商发送音频数据。",
+          "NSPhotoLibraryUsageDescription": "Sprachblüte 不会访问你的照片图库。某个内置系统组件需要此说明。"
+        }
+      },
+      "hi": {
+        "ios": {
+          "NSMicrophoneUsageDescription": "ऐप माइक्रोफ़ोन का उपयोग केवल बोलने के अभ्यास के लिए करता है। रिकॉर्डिंग इसी डिवाइस पर रहती है; विश्लेषण स्थानीय रूप से चलता है और किसी भी प्रदाता को ऑडियो डेटा नहीं भेजता।",
+          "NSSpeechRecognitionUsageDescription": "ऐप बोलने के अभ्यास में आपके द्वारा कहे गए शब्दों को पहचानता है। पहचान इसी डिवाइस पर चलती है; किसी भी प्रदाता को कोई ऑडियो डेटा नहीं भेजा जाता।",
+          "NSPhotoLibraryUsageDescription": "Sprachblüte आपकी फ़ोटो लाइब्रेरी तक नहीं पहुँचता। एक अंतर्निर्मित सिस्टम घटक के लिए यह विवरण आवश्यक है।"
+        }
+      },
+      "fr": {
+        "ios": {
+          "NSMicrophoneUsageDescription": "L’app utilise le microphone uniquement pour les exercices d’expression orale. L’enregistrement reste sur cet appareil ; l’analyse s’exécute localement et n’envoie aucune donnée audio à un fournisseur.",
+          "NSSpeechRecognitionUsageDescription": "L’app reconnaît les mots que tu prononces dans les exercices d’expression orale. La reconnaissance s’effectue sur cet appareil ; aucune donnée audio n’est envoyée à un fournisseur.",
+          "NSPhotoLibraryUsageDescription": "Sprachblüte n’accède pas à ta photothèque. Un composant système intégré exige cette description."
+        }
+      },
+      "bn": {
+        "ios": {
+          "NSMicrophoneUsageDescription": "অ্যাপটি কেবল বলার অনুশীলনের জন্য মাইক্রোফোন ব্যবহার করে। রেকর্ডিং এই ডিভাইসেই থাকে; বিশ্লেষণ স্থানীয়ভাবে চলে এবং কোনো সরবরাহকারীর কাছে অডিও ডেটা পাঠায় না।",
+          "NSSpeechRecognitionUsageDescription": "অ্যাপটি বলার অনুশীলনে আপনার বলা শব্দগুলো শনাক্ত করে। শনাক্তকরণ এই ডিভাইসেই হয়; কোনো সরবরাহকারীর কাছে কোনো অডিও ডেটা পাঠানো হয় না।",
+          "NSPhotoLibraryUsageDescription": "Sprachblüte আপনার ফটো লাইব্রেরিতে প্রবেশ করে না। একটি বিল্ট-ইন সিস্টেম উপাদানের জন্য এই বিবরণটি প্রয়োজন।"
+        }
+      },
+      "pt": {
+        "ios": {
+          "NSMicrophoneUsageDescription": "O app usa o microfone apenas nos exercícios de fala. A gravação fica neste dispositivo; a análise é feita localmente e não envia dados de áudio a nenhum provedor.",
+          "NSSpeechRecognitionUsageDescription": "O app reconhece as palavras que você diz nos exercícios de fala. O reconhecimento acontece neste dispositivo; nenhum dado de áudio é enviado a qualquer provedor.",
+          "NSPhotoLibraryUsageDescription": "O Sprachblüte não acessa sua biblioteca de fotos. Um componente integrado do sistema exige esta descrição."
+        }
+      },
+      "it": {
+        "ios": {
+          "NSMicrophoneUsageDescription": "L’app usa il microfono solo per gli esercizi di conversazione. La registrazione resta su questo dispositivo; l’analisi avviene localmente e non invia dati audio ad alcun fornitore.",
+          "NSSpeechRecognitionUsageDescription": "L’app riconosce le parole che pronunci negli esercizi di conversazione. Il riconoscimento avviene su questo dispositivo; nessun dato audio viene inviato ad alcun fornitore.",
+          "NSPhotoLibraryUsageDescription": "Sprachblüte non accede alla tua libreria foto. Un componente di sistema integrato richiede questa descrizione."
+        }
+      },
+      "ja": {
+        "ios": {
+          "NSMicrophoneUsageDescription": "このアプリはスピーキング練習にのみマイクを使用します。録音はこのデバイス内に保存され、解析はローカルで行われるため、音声データが外部プロバイダに送信されることはありません。",
+          "NSSpeechRecognitionUsageDescription": "このアプリはスピーキング練習であなたが話した単語を認識します。認識はこのデバイス上で行われ、音声データが外部プロバイダに送信されることはありません。",
+          "NSPhotoLibraryUsageDescription": "Sprachblüte はあなたの写真ライブラリにアクセスしません。組み込みのシステムコンポーネントがこの説明を必要としています。"
         }
       }
     },

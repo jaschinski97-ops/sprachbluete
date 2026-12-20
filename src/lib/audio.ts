@@ -120,6 +120,40 @@ function releaseAssetPlayback(expected?: ActiveAssetPlayback): void {
   }
 }
 
+type StopHook = () => void;
+
+const externalStopHooks = new Set<StopHook>();
+let activeSpeechEnd: (() => void) | null = null;
+let speechEpoch = 0;
+
+/**
+ * Registriert einen externen Player (z. B. `lib/speaking/wiedergabe.ts`), der
+ * bei neuem Start oder Stopp mitbeendet wird — ohne zirkulären Import.
+ */
+export function registerExternalPlaybackStopper(hook: StopHook): () => void {
+  externalStopHooks.add(hook);
+  return () => {
+    externalStopHooks.delete(hook);
+  };
+}
+
+function runExternalStopHooks(): void {
+  for (const hook of externalStopHooks) {
+    try {
+      hook();
+    } catch {
+      // Ein fehlerhafter Stop-Hook darf die eigene Steuerung nicht blockieren.
+    }
+  }
+}
+
+function cancelActiveSpeech(): void {
+  speechEpoch += 1;
+  const end = activeSpeechEnd;
+  activeSpeechEnd = null;
+  end?.();
+}
+
 const defaultBackend: PronunciationBackend = {
   async playAsset(uri, concurrentRecording) {
     // Natives Modul erst bei Bedarf laden. Der Lazy-Require bleibt auch im
@@ -228,23 +262,43 @@ export async function findePronunciationClip(request: PronunciationRequest): Pro
   return uri ? { uri, id: resolved?.id ?? null } : null;
 }
 
-/** Gerätestimme mit Rückmeldung am Ende (für „Im Wechsel“). */
+/** Gerätestimme mit Rückmeldung am Ende (für „Im Wechsel“), abgestimmt mit `playbackQueue`. */
 export function sprichBisEnde(text: string, language: SpeechLanguage): Promise<void> {
-  return new Promise((fertig) => {
-    let erledigt = false;
-    const ende = () => {
-      if (!erledigt) {
+  const trimmed = text.trim();
+  if (!trimmed) return Promise.resolve();
+  const myEpoch = speechEpoch;
+  return enqueuePlayback(async () => {
+    if (myEpoch !== speechEpoch) return;
+    await backend.stop().catch(() => {});
+    if (myEpoch !== speechEpoch) return;
+    await new Promise<void>((fertig) => {
+      let erledigt = false;
+      let uhr: ReturnType<typeof setTimeout> | null = null;
+      const ende = () => {
+        if (erledigt) return;
         erledigt = true;
+        if (uhr !== null) {
+          clearTimeout(uhr);
+          uhr = null;
+        }
+        if (activeSpeechEnd === ende) activeSpeechEnd = null;
         fertig();
+      };
+      activeSpeechEnd = ende;
+      // Sicherheitsnetz: manche Plattformen melden das Ende nie.
+      uhr = setTimeout(ende, Math.min(20_000, 1500 + trimmed.length * 180));
+      try {
+        Speech.speak(trimmed, {
+          language: LOCALE(language),
+          rate: RATE(language),
+          onDone: ende,
+          onStopped: ende,
+          onError: ende,
+        });
+      } catch {
+        ende();
       }
-    };
-    // Sicherheitsnetz: manche Plattformen melden das Ende nie.
-    setTimeout(ende, Math.min(20_000, 1500 + text.length * 180));
-    try {
-      Speech.speak(text, { language: LOCALE(language), rate: RATE(language), onDone: ende, onStopped: ende, onError: ende });
-    } catch {
-      ende();
-    }
+    });
   });
 }
 
@@ -285,13 +339,25 @@ export function playPronunciation(request: PronunciationRequest): Promise<Playba
 }
 
 export function playPronunciationWithStatus(request: PronunciationRequest): Promise<PlaybackResult> {
+  if (!request.text.trim()) {
+    return Promise.resolve({ kind: 'unavailable', label: 'advanced.unavailable' });
+  }
+  runExternalStopHooks();
+  cancelActiveSpeech();
   return enqueuePlayback(() => playPronunciationNow(request));
 }
 
-export function stopPronunciation(): Promise<void> {
+/** Stoppt nur die eingebaute Wiedergabe (`audio.ts`), ohne externe Hooks auszulösen. */
+export function stopBuiltInPlayback(): Promise<void> {
+  cancelActiveSpeech();
   return enqueuePlayback(async () => {
     await backend.stop().catch(() => {});
   });
+}
+
+export function stopPronunciation(): Promise<void> {
+  runExternalStopHooks();
+  return stopBuiltInPlayback();
 }
 
 /**

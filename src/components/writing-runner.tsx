@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, TextInput, View } from 'react-native';
 
 import { LanguagePalette } from './character-palette';
 import { ThemedText } from './themed-text';
 import { ThemedView } from './themed-view';
 
-import { Colors, Spacing } from '@/constants/theme';
+import { Spacing } from '@/constants/theme';
 import { useTheme, useToneColor } from '@/hooks/use-theme';
 import { useLocale, type TranslationKey } from '@/lib/i18n';
 import { eigeneSchrift, writingPromptKey } from '@/lib/languages/definitions';
@@ -65,12 +65,43 @@ export function WritingRunner({
   stage?: LearningStage;
   onExit: () => void;
 }) {
+  const [round, setRound] = useState(0);
+  const entriesKey = entries ? entries.map((entry) => entry.id).join(',') : '';
+  const newRound = useCallback(() => setRound((current) => current + 1), []);
+  return (
+    <WritingRound
+      key={`${direction}:${stage ?? ''}:${size ?? ''}:${round}:${entriesKey}`}
+      direction={direction}
+      entries={entries}
+      size={size}
+      stage={stage}
+      onNewRound={newRound}
+      onExit={onExit}
+    />
+  );
+}
+
+function WritingRound({
+  direction,
+  entries,
+  size,
+  stage,
+  onNewRound,
+  onExit,
+}: {
+  direction: PairDirection;
+  entries?: VocabEntry[];
+  size?: number;
+  stage?: LearningStage;
+  onNewRound: () => void;
+  onExit: () => void;
+}) {
   const theme = useTheme();
   const toneColor = useToneColor();
   const { t, languageName } = useLocale();
 
   const [session, setSession] = useState<WritingSession | null>(null);
-  const [round, setRound] = useState(0);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [index, setIndex] = useState(0);
   const [draft, setDraft] = useState('');
   // `result`: Ergebnis der aktuellen Aufgabe (nicht null = beantwortet); `results`: alle der Runde für die Auswertung.
@@ -81,47 +112,94 @@ export function WritingRunner({
   const [assisted, setAssisted] = useState(false);
   const [assistedCount, setAssistedCount] = useState(0);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const submitInFlight = useRef(false);
+  const submittedKey = useRef<string | null>(null);
+  const mountedRef = useRef(true);
 
-  // Neue Runde (auch bei „Neue Runde“ über `round`): alles zurücksetzen und die Aufgaben neu zusammenstellen.
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  // Aufgaben für diese Runde laden; bei Wechsel/Unmount verwirft `cancelled` veraltete Ergebnisse.
   useEffect(() => {
     let cancelled = false;
-    setSession(null);
-    setIndex(0);
-    setDraft('');
-    setResult(null);
-    setResults([]);
-    setAssisted(false); setAssistedCount(0); setPaletteOpen(false);
-    buildWritingSession({ direction, entries, size, stage }).then((next) => {
-      if (!cancelled) setSession(next);
-    });
+    buildWritingSession({ direction, entries, size, stage })
+      .then((next) => {
+        if (!cancelled) setSession(next);
+      })
+      .catch((error) => {
+        if (!cancelled) setLoadError(error instanceof Error ? error.message : String(error));
+      });
     return () => {
       cancelled = true;
     };
-  }, [direction, entries, size, stage, round]);
+  }, [direction, entries, size, stage]);
 
   const prompt = session?.prompts[index] ?? null;
 
   // Antwort abgeben: `submitWriting` bewertet und schreibt die Karte fort (FSRS). Mit `assisted` (Lösung vorher
-  // gesehen) bleibt die Karte unberührt. `busy` und `result` verhindern doppeltes Absenden.
+  // gesehen) bleibt die Karte unberührt. Ref-Sperren, `busy` und `result` verhindern doppeltes Absenden.
   const submit = useCallback(async () => {
-    if (!prompt || busy || result) return;
+    const promptKey = prompt ? `${index}:${prompt.id}` : null;
+    if (
+      !prompt ||
+      !promptKey ||
+      submitInFlight.current ||
+      submittedKey.current === promptKey ||
+      busy ||
+      result
+    ) {
+      return;
+    }
+    submitInFlight.current = true;
+    submittedKey.current = promptKey;
     setBusy(true);
     try {
       const next = await submitWriting(prompt, draft, { assisted });
-      if (assisted) setAssistedCount(value => value + 1);
+      if (!mountedRef.current) return;
+      if (assisted) setAssistedCount((value) => value + 1);
       setResult(next);
       setResults((previous) => [...previous, next]);
+    } catch {
+      if (mountedRef.current) submittedKey.current = null;
     } finally {
-      setBusy(false);
+      submitInFlight.current = false;
+      if (mountedRef.current) setBusy(false);
     }
-  }, [prompt, draft, busy, result, assisted]);
+  }, [prompt, index, draft, busy, result, assisted]);
 
   const next = useCallback(() => {
+    submittedKey.current = null;
     setResult(null);
     setDraft('');
     setAssisted(false); setPaletteOpen(false);
     setIndex((current) => current + 1);
   }, []);
+
+  if (loadError) {
+    return (
+      <ThemedView type="backgroundElement" style={styles.card}>
+        <ThemedText type="small" themeColor="textSecondary">
+          {t('cards.assembleFailed', { message: loadError })}
+        </ThemedText>
+        <View style={styles.row}>
+          <Pressable
+            onPress={onNewRound}
+            accessibilityRole="button"
+            accessibilityLabel={t('common.retry')}
+            style={({ pressed }) => pressed && styles.pressed}>
+            <ThemedView type="backgroundSelected" style={styles.wide}>
+              <ThemedText type="smallBold">{t('common.retry')}</ThemedText>
+            </ThemedView>
+          </Pressable>
+          <ExitButton onExit={onExit} label={t('common.back')} />
+        </View>
+      </ThemedView>
+    );
+  }
 
   if (!session) {
     return (
@@ -171,7 +249,7 @@ export function WritingRunner({
         ) : null}
         <View style={styles.row}>
           <Pressable
-            onPress={() => setRound((current) => current + 1)}
+            onPress={onNewRound}
             accessibilityRole="button"
             accessibilityLabel={t('drill.newRound')}
             style={({ pressed }) => pressed && styles.pressed}>
@@ -228,7 +306,7 @@ export function WritingRunner({
           // um die es hier geht.
           spellCheck={false}
           accessibilityLabel={t('writing.inputA11y')}
-          style={[styles.input, { color: theme.text, borderColor: Colors.dark.backgroundSelected }]}
+          style={[styles.input, { color: theme.text, borderColor: theme.borderSubtle }]}
         />
 
         {/* Eine Zeichenhilfe nur, wo die Tastatur wirklich nicht reicht:

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import type { PairDirection } from '@/lib/languages/types';
 import { DirectionSummary, summarizeDirection } from '@/lib/review-session';
@@ -25,20 +25,18 @@ export function useDirectionSummariesFor(
    */
   refreshKey = 0
 ): DirectionSummaries {
-  const [summaries, setSummaries] = useState<DirectionSummary[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [state, setState] = useState<{
+    schluessel: string;
+    summaries: DirectionSummary[] | null;
+    error: string | null;
+  } | null>(null);
   // Effekt am Richtungs-Satz, nicht an der Array-Identität — die Liste wird
   // bei jedem Render neu gebaut.
   const schluessel = directions.join('|');
-  const letzterSchluessel = useRef<string | null>(null);
 
   useEffect(() => {
     if (!enabled || !schluessel) return;
     let cancelled = false;
-    // Nur bei anderen Richtungen leeren: alte Zahlen gehören dann nicht mehr dazu.
-    if (letzterSchluessel.current !== schluessel) setSummaries(null);
-    letzterSchluessel.current = schluessel;
-    setError(null);
     const liste = schluessel.split('|') as PairDirection[];
     // Nacheinander statt parallel: jede Zusammenfassung legt fehlende Karten
     // an, und parallele Schreibvorgänge auf denselben Speicher bringen nichts.
@@ -48,15 +46,25 @@ export function useDirectionSummariesFor(
       return ergebnis;
     })()
       .then((result) => {
-        if (!cancelled) setSummaries(result);
+        if (!cancelled) setState({ schluessel, summaries: result, error: null });
       })
       .catch((e) => {
-        if (!cancelled) setError(e instanceof Error ? e.message : String(e));
+        if (!cancelled) {
+          setState((prev) => ({
+            schluessel,
+            summaries: prev?.schluessel === schluessel ? prev.summaries : null,
+            error: e instanceof Error ? e.message : String(e),
+          }));
+        }
       });
     return () => {
       cancelled = true;
     };
   }, [schluessel, enabled, refreshKey]);
 
-  return { summaries, error };
+  const aktuelle = state?.schluessel === schluessel ? state : null;
+  return {
+    summaries: aktuelle?.summaries ?? null,
+    error: aktuelle?.error ?? null,
+  };
 }

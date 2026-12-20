@@ -14,5 +14,10 @@
 const rejectedAssets = new Set<string>([]);
 
 export function isRejectedImageAsset(asset: string | undefined): boolean {
-  return !!asset && rejectedAssets.has(asset.split(/[/?#]/).find(part => /^[a-f0-9]{64}\.webp$/.test(part)) ?? asset);
+  return (
+    !!asset &&
+    rejectedAssets.has(
+      asset.split(/[/?#]/).find((part) => /^[a-f0-9]{64}\.(webp|png|jpe?g)$/i.test(part)) ?? asset
+    )
+  );
 }

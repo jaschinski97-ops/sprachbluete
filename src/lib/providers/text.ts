@@ -164,8 +164,10 @@ export function parseGeminiText(payload: unknown, fallbackModel: string): TextRe
       input: zähler?.promptTokenCount,
       // candidatesTokenCount zählt nur die Antwort; das Denken steht in
       // thoughtsTokenCount und ist ebenso bezahlt — also dazunehmen.
-      output: Number(zähler?.candidatesTokenCount ?? 0) +
-        Number(zähler?.thoughtsTokenCount ?? 0) || undefined,
+      output:
+        zähler?.candidatesTokenCount != null || zähler?.thoughtsTokenCount != null
+          ? Number(zähler?.candidatesTokenCount ?? 0) + Number(zähler?.thoughtsTokenCount ?? 0)
+          : undefined,
     }),
   };
 }
@@ -268,7 +270,7 @@ export function createTextClient(provider: ProviderId, apiKey: string, model: st
       return { provider, model, async complete(request) {
         const payload = await postJson({ url:'http://localhost:8082/api/local/text', timeoutMs:600000,
           headers:{}, body:{provider, model, ...request} });
-        return parseOpenAiText(payload, model);
+        return parseOpenAiText(payload, model, provider);
       }};
     case 'chatgpt':
       return createOpenAiTextClient(apiKey, model);

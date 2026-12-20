@@ -125,7 +125,6 @@ function woerterNachId(): Map<string, KalibrierWort> {
 }
 
 export function stimmBericht(lauf: StimmLauf): StimmBericht {
-  const woerter = woerterNachId();
   const nachId = new Map(lauf.messungen.map((m) => [m.wortId, m]));
   const gesamt = leer();
   const mehrsilber = leer();

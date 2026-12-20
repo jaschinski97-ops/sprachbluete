@@ -151,7 +151,7 @@ export function ThaiPalette({ onInsert, disabled }: PaletteProps) {
               <Key
                 key={sign.character}
                 label={sign.display}
-                spokenLabel={`Vokalzeichen ${sign.name}`}
+                spokenLabel={`${t('palette.vowels')} ${sign.name}`}
                 onPress={() => onInsert(sign.character)}
                 disabled={disabled}
               />
@@ -162,7 +162,7 @@ export function ThaiPalette({ onInsert, disabled }: PaletteProps) {
               <Key
                 key={mark}
                 label={`◌${mark}`}
-                spokenLabel={`Tonzeichen ${TONE_MARKS[mark].nameRtgs}`}
+                spokenLabel={`${t('palette.toneMarks')} ${TONE_MARKS[mark].nameRtgs}`}
                 onPress={() => onInsert(mark)}
                 disabled={disabled}
                 wide

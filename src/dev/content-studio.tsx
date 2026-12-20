@@ -487,8 +487,14 @@ export default function ContentStudio() {
             onProgress: onStepProgress, shouldCancel: () => shouldCancel?.() || delivery.failed || limit.erreicht,
             onProduced: async situation => {
               if (findeDuplikat(situation, referenz)) throw Error(t('studio.duplicateSituation'));
-              await delivery.deliver('situations', situation);
               referenz.push(situation);
+              try {
+                await delivery.deliver('situations', situation);
+              } catch (error) {
+                const idx = referenz.indexOf(situation);
+                if (idx !== -1) referenz.splice(idx, 1);
+                throw error;
+              }
               const fehlend = (specNachId.get(situation.id)?.targetWords ?? [])
                 .filter((word) => !situation.vocabIds?.includes(word.id));
               if (fehlend.length) ohneAlleWoerter.push(`${situation.title}: ${fehlend.map((word) => word.term).join(', ')}`);

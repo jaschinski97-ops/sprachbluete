@@ -198,7 +198,7 @@ describe('translate — Nachschlagen und Fallback', () => {
     expect(translate('en', 'tabs.settings')).toBe('Settings');
     expect(translate('es', 'tabs.settings')).toBe('Ajustes');
     expect(translate('th', 'tabs.settings')).toBe('ตั้งค่า');
-    // ar ist GENERIERT (Pipeline-Job, generate-ui-language.cjs) — der Test
+    // ar ist KI-übersetzt — der Test
     // erzwingt nur „nicht der deutsche Text“, nicht einen bestimmten Wortlaut.
     expect(translate('ar', 'tabs.settings')).not.toBe('Einstellungen');
     expect(translate('ar', 'tabs.settings').length).toBeGreaterThan(0);
@@ -353,8 +353,10 @@ describe('React-Anbindung', () => {
       vorbereitet.push(ui);
       return ui === 'zh' ? new Promise<void>((resolve) => { freigeben = resolve; }) : Promise.resolve();
     });
+    const providerProps = (fn: NonNullable<Parameters<typeof I18nProvider>[0]['prepare']>) =>
+      ({ prepare: fn }) as Parameters<typeof I18nProvider>[0];
     await act(async () => {
-      tree = create(createElement(I18nProvider, { prepare, children: createElement(Probe) }));
+      tree = create(createElement(I18nProvider, providerProps(prepare), createElement(Probe)));
     });
     expect(vorbereitet).toEqual(['th']);
     expect(captured?.uiLanguage).toBe('th');
@@ -375,8 +377,10 @@ describe('React-Anbindung', () => {
     mockedGetLocales.mockReturnValue([{ languageCode: 'th', languageTag: 'th-TH' }]);
     mockLoadSetting.mockResolvedValue('es');
     jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const providerProps = (fn: NonNullable<Parameters<typeof I18nProvider>[0]['prepare']>) =>
+      ({ prepare: fn }) as Parameters<typeof I18nProvider>[0];
     await act(async () => {
-      tree = create(createElement(I18nProvider, { prepare: () => Promise.reject(new Error('Teil fehlt')), children: createElement(Probe) }));
+      tree = create(createElement(I18nProvider, providerProps(() => Promise.reject(new Error('Teil fehlt'))), createElement(Probe)));
     });
     expect(captured?.uiLanguage).toBe('es');
   });

@@ -50,25 +50,39 @@ export function AdvancedLessonRunner({ direction, onExit }: { direction: PairDir
   const [audioUnavailable, setAudioUnavailable] = useState(true);
   const [hasClip, setHasClip] = useState(false);
   const [playing, setPlaying] = useState(false);
-  // Sperre gegen Doppeltipp: „Weiter“ schreibt asynchron ins Protokoll, die Antwort zählt nur einmal.
+  // Sperre gegen Doppeltipp: „Weiter“ und „Abschließen“ schreiben asynchron, jedes nur einmal.
   const answerInFlight = useRef(false);
+  const completeInFlight = useRef(false);
+  const playGenRef = useRef(0);
+  const mountedRef = useRef(true);
   const [recordingAnswer, setRecordingAnswer] = useState(false);
+  const [completing, setCompleting] = useState(false);
 
-  // Pro Absatz prüfen, ob ein gebündelter Clip oder eine Systemstimme bereitsteht. Ohne beides
-  // (`audioUnavailable`) bleibt der Text sichtbar und der Hörknopf verschwindet.
+  // Pro Absatz (bzw. im Lese-Tab über alle Absätze) prüfen, ob ein gebündelter Clip oder eine Systemstimme
+  // bereitsteht. Ohne beides (`audioUnavailable`) bleibt der Text sichtbar und der Hörknopf verschwindet.
   useEffect(() => {
     let cancelled = false;
-    void Promise.all([
-      hasPronunciationClip({ text: lesson.paragraphs[listenIndex], language: lesson.language, purpose: 'sentence' }),
-      isLanguageAvailable(lesson.language),
-    ]).then(([clip, voice]) => {
-      if (!cancelled) { setHasClip(clip); setAudioUnavailable(!clip && voice === false); }
-    }).catch(() => { if (!cancelled) setAudioUnavailable(true); });
+    if (phase === 'listen') {
+      void Promise.all([
+        hasPronunciationClip({ text: lesson.paragraphs[listenIndex], language: lesson.language, purpose: 'sentence' }),
+        isLanguageAvailable(lesson.language),
+      ]).then(([clip, voice]) => {
+        if (!cancelled) { setHasClip(clip); setAudioUnavailable(!clip && voice === false); }
+      }).catch(() => { if (!cancelled) setAudioUnavailable(true); });
+    } else if (phase === 'read') {
+      void Promise.all([
+        Promise.all(lesson.paragraphs.map((p) => hasPronunciationClip({ text: p, language: lesson.language, purpose: 'sentence' }))),
+        isLanguageAvailable(lesson.language),
+      ]).then(([clips, voice]) => {
+        if (!cancelled) setAudioUnavailable(clips.every((clip) => !clip) && voice === false);
+      }).catch(() => { if (!cancelled) setAudioUnavailable(true); });
+    }
     return () => { cancelled = true; };
-  }, [lesson.language, lesson.paragraphs, listenIndex]);
+  }, [lesson.language, lesson.paragraphs, listenIndex, phase]);
 
   // Gespeicherten Entwurf und Abschlussmarke laden; beim Verlassen läuft keine Wiedergabe weiter.
   useEffect(() => {
+    mountedRef.current = true;
     let cancelled = false;
     void Promise.all([
       readMeta(draftKey(direction, lesson.id), ''),
@@ -79,27 +93,40 @@ export function AdvancedLessonRunner({ direction, onExit }: { direction: PairDir
       setCompleted(previousDone);
       setReady(true);
     }).catch(() => { if (!cancelled) setReady(true); });
-    return () => { cancelled = true; void stopPronunciation(); };
+    return () => {
+      cancelled = true;
+      mountedRef.current = false;
+      playGenRef.current += 1;
+      void stopPronunciation();
+    };
   }, [direction, lesson.id]);
 
   // Absatz abspielen. Gibt es weder Clip noch Stimme (`false` = Sprache fehlt im System), wird er
   // nur als Text angeboten; ein unbekannter Stand (`null`) darf es trotzdem versuchen.
   const play = useCallback((paragraph: string) => {
+    const gen = ++playGenRef.current;
     setPlaying(true);
     setAudioUnavailable(false);
     void (async () => {
       try {
         const request = { text: paragraph, language: lesson.language, purpose: 'sentence' as const };
-        if (!await hasPronunciationClip(request) && await isLanguageAvailable(lesson.language) === false) {
-          setAudioUnavailable(true);
-          return;
+        const clip = await hasPronunciationClip(request);
+        if (playGenRef.current !== gen) return;
+        if (!clip) {
+          const available = await isLanguageAvailable(lesson.language);
+          if (playGenRef.current !== gen) return;
+          if (available === false) {
+            setAudioUnavailable(true);
+            return;
+          }
         }
         const result = await playPronunciationWithStatus(request);
+        if (playGenRef.current !== gen) return;
         if (result.kind === 'unavailable') setAudioUnavailable(true);
       } catch {
-        setAudioUnavailable(true);
+        if (playGenRef.current === gen) setAudioUnavailable(true);
       } finally {
-        setPlaying(false);
+        if (playGenRef.current === gen) setPlaying(false);
       }
     })();
   }, [lesson.language]);
@@ -114,15 +141,20 @@ export function AdvancedLessonRunner({ direction, onExit }: { direction: PairDir
     try {
       const answerCorrect = selected === lesson.questions[questionIndex].correctIndex;
       await recordDrill(answerCorrect, Date.now(), undefined, 'advanced', direction);
+      if (!mountedRef.current) return;
       if (answerCorrect) setCorrect((value) => value + 1);
       setSelected(null);
       if (questionIndex + 1 < lesson.questions.length) setQuestionIndex((value) => value + 1);
-      else setPhase('read');
+      else {
+        // Lese-Tab prüft die Verfügbarkeit frisch, statt den letzten Hör-Absatz zu übernehmen.
+        setAudioUnavailable(false);
+        setPhase('read');
+      }
     } catch (error) {
-      setSaveError(String(error));
+      if (mountedRef.current) setSaveError(String(error));
     } finally {
       answerInFlight.current = false;
-      setRecordingAnswer(false);
+      if (mountedRef.current) setRecordingAnswer(false);
     }
   };
 
@@ -148,6 +180,8 @@ export function AdvancedLessonRunner({ direction, onExit }: { direction: PairDir
         {lesson.roman ? <RomanLine text={lesson.roman.paragraphs[listenIndex]} /> : null}
       </> : null}
       <ThemedButton label={t('common.next')} onPress={() => {
+        playGenRef.current += 1;
+        setPlaying(false);
         void stopPronunciation();
         if (listenIndex + 1 < lesson.paragraphs.length) {
           // Nächster Absatz: Status zurücksetzen, bis der Effekt oben neu geprüft hat (Text bleibt vorerst sichtbar).
@@ -195,7 +229,12 @@ export function AdvancedLessonRunner({ direction, onExit }: { direction: PairDir
         {!audioUnavailable ? <ThemedButton disabled={playing} label={t('advanced.listen', { index: index + 1, total: lesson.paragraphs.length })} onPress={() => play(paragraph)} /> : null}
       </View>)}
       {audioUnavailable ? <ThemedText type="small" themeColor="textSecondary">{t('advanced.unavailable')}</ThemedText> : null}
-      <ThemedButton label={t('common.next')} variant="primary" onPress={() => { void stopPronunciation(); setPhase('produce'); }} />
+      <ThemedButton label={t('common.next')} variant="primary" onPress={() => {
+        playGenRef.current += 1;
+        setPlaying(false);
+        void stopPronunciation();
+        setPhase('produce');
+      }} />
     </ThemedView> : null}
 
     {phase === 'produce' ? <ThemedView type="backgroundElement" style={styles.card}>
@@ -226,19 +265,26 @@ export function AdvancedLessonRunner({ direction, onExit }: { direction: PairDir
       {showModel ? <ThemedText type="default">{lesson.modelAnswer}</ThemedText> : null}
       {showModel && lesson.roman ? <RomanLine text={lesson.roman.modelAnswer} /> : null}
       <ThemedButton label={completed ? t('advanced.done') : t('advanced.complete')}
-        disabled={completed || !draft.trim()}
+        disabled={completed || completing || !draft.trim()}
         variant="primary"
         onPress={() => {
           // Abschluss = Entwurf sichern, dann Marke setzen. Reine Selbstkontrolle: keine Bewertung, kein FSRS.
+          if (completed || completeInFlight.current || !draft.trim()) return;
+          completeInFlight.current = true;
+          setCompleting(true);
           setSaveError(null);
           void (async () => {
             try {
               await writeMeta(draftKey(direction, lesson.id), draft);
               await writeMeta(doneKey(direction, lesson.id), true);
+              if (!mountedRef.current) return;
               setSaved(true);
               setCompleted(true);
             } catch (error) {
-              setSaveError(String(error));
+              if (mountedRef.current) setSaveError(String(error));
+            } finally {
+              completeInFlight.current = false;
+              if (mountedRef.current) setCompleting(false);
             }
           })();
         }} />

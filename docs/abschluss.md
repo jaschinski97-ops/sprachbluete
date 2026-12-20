@@ -52,7 +52,7 @@ Menschen dabeibleiben und ob der geführte Weg verständlich ist. Die App bleibt
 - [ ] Store-Bildschirmfotos auf das neue Aussehen von 1.2 umstellen.
 - [ ] Beschriftung „Profi“ überdenken: Es sind rund 200 Wörter und keine C1/C2-Stufe. Die Inhaltsstufen bescheinigen kein Sprachniveau.
 - [ ] Entscheiden, ob die neueren Sprachen (fr, pt, it, zh, ja) im Store als „Beta“ gekennzeichnet werden.
-- [ ] Tests und Typen grün, Übergabenotiz in `AGENTS.md` aktuell.
+- [ ] Tests und Typen grün, Übergabenotiz in `GEMINI.md` aktuell.
 
 ## 4. Wartungsmodus
 

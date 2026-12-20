@@ -36,7 +36,7 @@ function verify(root, { catalogSha } = {}) {
   }
   for (const file of files.filter((file) => /\.(js|html)$/.test(file))) {
     const content = fs.readFileSync(file, 'utf8');
-    if (/API-Schlüssel|Schlüssel übernehmen|Generator:|generativelanguage\.googleapis\.com|api\.anthropic\.com|stability-api-key/.test(content)) throw Error(`Schlüssel- oder Anbietercode in ${file}`);
+    if (/API-Schlüssel|Schlüssel übernehmen|Generator:|generativelanguage\.googleapis\.com|api\.anthropic\.com|api\.openai\.com|api\.deepseek\.com|stability-api-key/.test(content)) throw Error(`Schlüssel- oder Anbietercode in ${file}`);
   }
   const settingsIndex = path.join(root, 'settings/index.html');
   const settings = fs.readFileSync(fs.existsSync(settingsIndex)

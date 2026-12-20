@@ -103,19 +103,20 @@ export function DictationRunner({
   const [seed, setSeed] = useState(() => Date.now());
   // Kartenstand und Übungsgedächtnis für die Auswahl (22.10.2026) — je Runde
   // frisch gelesen, damit die Antworten der letzten Runde schon zählen.
-  const [context, setContext] = useState<PracticeContext | null>(null);
+  const roundKey = `${direction}:${seed}`;
+  const [loaded, setLoaded] = useState<{ key: string; context: PracticeContext } | null>(null);
+  const context = loaded?.key === roundKey ? loaded.context : null;
   useEffect(() => {
     let cancelled = false;
-    setContext(null);
     loadPracticeContext(direction)
       .catch(() => ({ cards: new Map(), practice: new Map(), now: Date.now() }) as PracticeContext)
-      .then((loaded) => {
-        if (!cancelled) setContext(loaded);
+      .then((nextContext) => {
+        if (!cancelled) setLoaded({ key: roundKey, context: nextContext });
       });
     return () => {
       cancelled = true;
     };
-  }, [direction, seed]);
+  }, [direction, roundKey]);
   const session = useMemo(
     () => (context ? buildDictationSession(language, direction, seed, undefined, stage, context) : null),
     [language, direction, seed, stage, context]
@@ -131,6 +132,16 @@ export function DictationRunner({
   const [audioNote, setAudioNote] = useState('');
 
   const slowPlayer = useRef<AudioPlayer | null>(null);
+  const audioGen = useRef(0);
+  const submitInFlight = useRef(false);
+  const submittedTaskKey = useRef<string | null>(null);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const releaseSlowPlayer = useCallback(() => {
     const player = slowPlayer.current;
     slowPlayer.current = null;
@@ -142,30 +153,47 @@ export function DictationRunner({
     }
   }, []);
 
-  // Beim Verlassen und beim Aufgabenwechsel: nichts spielt nach.
+  // Beim Verlassen und beim Aufgaben-/Rundenwechsel: nichts spielt nach, laufende Ladevorgänge sind ungültig.
   useEffect(() => {
+    const genRef = audioGen;
     return () => {
+      genRef.current += 1;
       releaseSlowPlayer();
       void stopPronunciation();
     };
-  }, [releaseSlowPlayer, index]);
+  }, [releaseSlowPlayer, index, seed]);
 
   const task = session?.[index] ?? null;
   const config = task ? dictationConfigFor(task.language) : null;
   const answered = score !== null;
 
   /** Normale Wiedergabe — dieselbe Policy wie die Satzübungen. */
-  const play = useCallback(async (): Promise<boolean> => {
+  const playWithGen = useCallback(async (gen: number): Promise<boolean> => {
     if (!task) return false;
+    releaseSlowPlayer();
     const request = { text: task.text, language, purpose: 'sentence' as const };
     if (!await hasPronunciationClip(request) && await isLanguageAvailable(language) === false) {
-      setNotice(t('dictation.noVoice', { language: label }));
+      if (gen === audioGen.current && mountedRef.current) {
+        setNotice(t('dictation.noVoice', { language: label }));
+      }
       return false;
     }
+    if (gen !== audioGen.current) return false;
     const playback = await playPronunciationWithStatus(request);
-    setAudioNote(playback.kind === 'asset' ? t('sentence.audioClip') : playback.kind === 'tts' ? t('sentence.audioSystem') : t('dictation.noVoice', { language: label }));
+    if (gen !== audioGen.current) {
+      void stopPronunciation();
+      return false;
+    }
+    if (mountedRef.current) {
+      setAudioNote(playback.kind === 'asset' ? t('sentence.audioClip') : playback.kind === 'tts' ? t('sentence.audioSystem') : t('dictation.noVoice', { language: label }));
+    }
     return playback.kind !== 'unavailable';
-  }, [task, language, label, t]);
+  }, [task, language, label, releaseSlowPlayer, t]);
+
+  const play = useCallback((): Promise<boolean> => {
+    const gen = ++audioGen.current;
+    return playWithGen(gen);
+  }, [playWithGen]);
 
   /**
    * Verlangsamt nur ein hinterlegter Clip — die Systemstimme lässt sich über
@@ -176,17 +204,21 @@ export function DictationRunner({
    */
   const playSlow = useCallback(async (): Promise<boolean> => {
     if (!task) return false;
-    const uri = await resolveClipUri({ text: task.text, language, purpose: 'sentence' }).catch(() => null);
-    if (!uri) {
-      setNotice(t('dictation.slowClipOnly'));
-      return play();
-    }
+    const gen = ++audioGen.current;
     releaseSlowPlayer();
+    void stopPronunciation();
+    const uri = await resolveClipUri({ text: task.text, language, purpose: 'sentence' }).catch(() => null);
+    if (gen !== audioGen.current) return false;
+    if (!uri) {
+      if (mountedRef.current) setNotice(t('dictation.slowClipOnly'));
+      return playWithGen(gen);
+    }
     // Natives Modul erst bei Bedarf laden (dasselbe Muster wie `lib/audio`):
     // so bleibt der Player im Jest-Prozess austauschbar und lädt nicht beim
     // reinen Import der Komponente.
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const { createAudioPlayer } = require('expo-audio') as typeof import('expo-audio');
+    if (gen !== audioGen.current) return false;
     const player = createAudioPlayer({ uri });
     slowPlayer.current = player;
     try {
@@ -196,19 +228,35 @@ export function DictationRunner({
       try {
         player.playbackRate = SLOW_RATE;
       } catch {
-        setAudioNote(t('dictation.slowUnsupported'));
+        if (mountedRef.current) setAudioNote(t('dictation.slowUnsupported'));
       }
     }
     player.addListener('playbackStatusUpdate', (status) => {
-      if (status.didJustFinish || status.error !== null) releaseSlowPlayer();
+      if (status.didJustFinish || status.error !== null) {
+        if (slowPlayer.current === player) releaseSlowPlayer();
+      }
     });
     player.play();
     return true;
-  }, [task, language, play, releaseSlowPlayer, t]);
+  }, [task, language, playWithGen, releaseSlowPlayer, t]);
 
   const submit = useCallback(async () => {
     // Leer prüfen wertete als „nicht bestanden“ — wie im Rollenspiel gesperrt.
-    if (!task || !config || busy || answered || !draft.trim()) return;
+    const taskKey = task ? `${seed}:${index}:${task.id}` : null;
+    if (
+      !task ||
+      !taskKey ||
+      !config ||
+      submitInFlight.current ||
+      submittedTaskKey.current === taskKey ||
+      busy ||
+      answered ||
+      !draft.trim()
+    ) {
+      return;
+    }
+    submitInFlight.current = true;
+    submittedTaskKey.current = taskKey;
     setBusy(true);
     setNotice('');
     try {
@@ -226,22 +274,26 @@ export function DictationRunner({
         const rating = ratingForScore(next)!;
         const card = await loadOrCreateCardState(task.vocabId, task.direction);
         await rateCard(card, rating);
-        setRated(rating);
+        if (mountedRef.current) setRated(rating);
       } else {
-        setRated(null);
+        if (mountedRef.current) setRated(null);
       }
     } finally {
-      setBusy(false);
+      submitInFlight.current = false;
+      if (mountedRef.current) setBusy(false);
     }
-  }, [task, config, busy, answered, draft, direction]);
+  }, [task, seed, index, config, busy, answered, draft, direction]);
 
   const next = useCallback(() => {
+    audioGen.current += 1;
+    submittedTaskKey.current = null;
     setScore(null);
     setRated(null);
     setDraft('');
     setNotice('');
     setAudioNote('');
     releaseSlowPlayer();
+    void stopPronunciation();
     setIndex((current) => current + 1);
   }, [releaseSlowPlayer]);
 
@@ -296,9 +348,18 @@ export function DictationRunner({
         <View style={styles.row}>
           <Pressable
             onPress={() => {
+              audioGen.current += 1;
+              submittedTaskKey.current = null;
+              submitInFlight.current = false;
               releaseSlowPlayer();
+              void stopPronunciation();
               setResults([]);
               setIndex(0);
+              setScore(null);
+              setRated(null);
+              setDraft('');
+              setNotice('');
+              setAudioNote('');
               setSeed(Date.now());
             }}
             accessibilityRole="button"

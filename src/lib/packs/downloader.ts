@@ -18,11 +18,12 @@
  * Report); das Manifest traegt die Pruefsummen bereits fuer diesen Schritt.
  */
 
-import { Directory, File, type DownloadTask } from 'expo-file-system';
+import { Directory, File, Paths, type DownloadTask } from 'expo-file-system';
 
 import type { PackLanguage, PackReleaseInfo } from './manifest';
 import { validatePackManifest } from './manifest';
 import {
+  GITHUB_RELEASES_PER_PAGE,
   githubReleasesApiUrl,
   loadPackConfig,
   packIndexUrl,
@@ -92,13 +93,27 @@ function parseJsonOrThrow(raw: string, stage: 'version' | 'manifest'): unknown {
   }
 }
 
-async function fetchText(url: string, fetchImpl: FetchLike, signal?: AbortSignal): Promise<string> {
+async function fetchText(
+  url: string,
+  fetchImpl: FetchLike,
+  signal?: AbortSignal,
+  stage: 'version' | 'manifest' = 'manifest'
+): Promise<string> {
   const response = await fetchImpl(url, { signal });
-  if (!response.ok) throw new PackInstallError(`HTTP ${response.status} bei ${url}`, 'manifest');
+  if (!response.ok) throw new PackInstallError(`HTTP ${response.status} bei ${url}`, stage);
   return response.text();
 }
 
+function throwIfAborted(signal?: AbortSignal): void {
+  if (!signal?.aborted) return;
+  const error = new Error('Download abgebrochen.');
+  error.name = 'AbortError';
+  throw error;
+}
+
 type IndexJson = { versions?: unknown; latest?: unknown };
+
+const MAX_GITHUB_RELEASE_PAGES = 10;
 
 async function fetchAvailableVersions(
   config: PackConfig,
@@ -108,20 +123,36 @@ async function fetchAvailableVersions(
 ): Promise<number[]> {
   const indexUrl = packIndexUrl(config, language);
   if (indexUrl) {
-    const raw = await fetchText(indexUrl, fetchImpl, signal);
-    const index = parseJsonOrThrow(raw, 'version') as IndexJson;
-    const versions = Array.isArray(index.versions) ? index.versions.filter((v): v is number => Number.isInteger(v) && v >= 1) : [];
+    const raw = await fetchText(indexUrl, fetchImpl, signal, 'version');
+    const index = parseJsonOrThrow(raw, 'version');
+    if (!index || typeof index !== 'object' || Array.isArray(index)) return [];
+    const rawVersions = (index as IndexJson).versions;
+    const versions = Array.isArray(rawVersions)
+      ? rawVersions.filter((v): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 1)
+      : [];
     return versions.sort((a, b) => a - b);
   }
-  // GitHub: Releases-Liste, Tags nach pack-<lang>-v<N> filtern.
-  const raw = await fetchText(githubReleasesApiUrl(config.repo), fetchImpl, signal);
-  const releases = parseJsonOrThrow(raw, 'version') as { tag_name?: unknown }[];
+  // GitHub: Releases-Liste seitenweise laden, Tags nach pack-<lang>-v<N> filtern.
   const pattern = new RegExp(`^pack-${language}-v(\\d+)$`);
-  const versions = releases
-    .map((release) => (typeof release.tag_name === 'string' ? pattern.exec(release.tag_name) : null))
-    .map((match) => (match ? Number(match[1]) : null))
-    .filter((version): version is number => version !== null);
-  return versions.sort((a, b) => a - b);
+  const versions = new Set<number>();
+  for (let page = 1; page <= MAX_GITHUB_RELEASE_PAGES; page += 1) {
+    if (page > 1) throwIfAborted(signal);
+    const raw = await fetchText(githubReleasesApiUrl(config.repo, page), fetchImpl, signal, 'version');
+    const parsed = parseJsonOrThrow(raw, 'version');
+    if (!Array.isArray(parsed)) {
+      throw new PackInstallError('GitHub-Releases-Antwort ist kein Array.', 'version');
+    }
+    for (const release of parsed) {
+      const match =
+        release && typeof release === 'object' && typeof (release as { tag_name?: unknown }).tag_name === 'string'
+          ? pattern.exec((release as { tag_name: string }).tag_name)
+          : null;
+      const version = match ? Number(match[1]) : null;
+      if (version !== null && Number.isInteger(version) && version >= 1) versions.add(version);
+    }
+    if (parsed.length < GITHUB_RELEASES_PER_PAGE) break;
+  }
+  return [...versions].sort((a, b) => a - b);
 }
 
 async function fetchReleaseInfo(
@@ -131,7 +162,7 @@ async function fetchReleaseInfo(
   fetchImpl: FetchLike,
   signal?: AbortSignal
 ): Promise<PackReleaseInfo> {
-  const raw = await fetchText(packManifestUrl(config, language, version), fetchImpl, signal);
+  const raw = await fetchText(packManifestUrl(config, language, version), fetchImpl, signal, 'manifest');
   const manifest = validatePackManifest(parseJsonOrThrow(raw, 'manifest'), { language, version }) as PackReleaseInfo;
   if (typeof manifest.zipBytes !== 'number' || manifest.zipBytes <= 0) {
     throw new PackInstallError('Manifest ohne gueltiges zipBytes — Byte-Check unmoeglich.', 'manifest');
@@ -219,25 +250,28 @@ async function installiere(language: PackLanguage, options: InstallPackOptions):
   report('manifest', { version });
 
   const root = packsRootUri() as string;
+  const cacheRoot = Paths.cache.uri.replace(/\/$/, '');
+  const zipName = packZipName(language, version);
   const destUri = installedPackUri(language, version) as string;
-  const cacheZipUri = `${root}/${packZipName(language, version)}`;
+  const stagingUri = `${destUri}.tmp`;
+  const cacheZipUri = `${cacheRoot}/${zipName}`;
 
   try {
-    // 3. Zip laden (App-Cache), Fortschritt, Byte-Check.
+    // 3. Zip laden (App-Cache, nicht iCloud-Backup-Dokumente), Fortschritt, Byte-Check.
     report('download', { version, bytesWritten: 0, totalBytes: release.zipBytes });
-    // Paketordner zuerst anlegen (28.10.2026): Beim ersten Download gab es
-    // `Dokumente/packs` noch nicht, iOS lehnte das Schreiben der Zip ab, und
-    // kein Paket liess sich laden. Angelegt wurde der Ordner erst beim Aktivieren.
-    const rootDir = new Directory(root);
-    if (!rootDir.exists) rootDir.create({ intermediates: true, idempotent: true });
+    const cacheDir = new Directory(cacheRoot);
+    if (!cacheDir.exists) cacheDir.create({ intermediates: true, idempotent: true });
+    cleanupStaleCacheZips(cacheRoot, language, zipName);
     const zipFile = new File(cacheZipUri);
     if (zipFile.exists) zipFile.delete();
+    throwIfAborted(signal);
     const task: DownloadTask = File.createDownloadTask(packZipUrl(config, language, version), zipFile, {
       onProgress: ({ bytesWritten, totalBytes }) =>
         onProgress?.({ stage: 'download', language, version, bytesWritten, totalBytes }),
       signal,
     });
     await task.downloadAsync();
+    throwIfAborted(signal);
     if (!zipFile.exists || zipFile.size !== release.zipBytes) {
       throw new PackInstallError(
         `Zip-Byte-Check fehlgeschlagen: ${zipFile.exists ? zipFile.size : 'fehlt'} statt ${release.zipBytes} Byte.`,
@@ -245,7 +279,7 @@ async function installiere(language: PackLanguage, options: InstallPackOptions):
       );
     }
 
-    // 4. Entpacken.
+    // 4. Entpacken in Staging-Ordner (`v<N>.tmp`) — laufendes `v<N>` bleibt unberührt.
     report('extract', { version });
     const extractor = deps?.extractor !== undefined ? deps.extractor : createPackExtractor();
     if (!extractor) {
@@ -254,19 +288,28 @@ async function installiere(language: PackLanguage, options: InstallPackOptions):
         'extract'
       );
     }
-    await deleteDirectoryIfExists(destUri);
+    // Sprachordner vor dem Entpacken anlegen (28.10.2026): Beim ersten Download
+    // gab es `Dokumente/packs/<lang>` noch nicht.
+    const languageDir = new Directory(`${root}/${language}`);
+    if (!languageDir.exists) languageDir.create({ intermediates: true, idempotent: true });
+    await deleteDirectoryIfExists(stagingUri);
     try {
-      await extractor.extract(zipFile.uri, destUri);
+      throwIfAborted(signal);
+      await extractor.extract(zipFile.uri, stagingUri);
+      throwIfAborted(signal);
+
+      // 5. Gegenprobe im Staging-Ordner gegen das Manifest (Dateianzahl + Bytes).
+      report('verify', { version });
+      await verifyExtractedPack(stagingUri, release);
+      throwIfAborted(signal);
+
+      // Erst nach erfolgreicher Verifikation atomar tauschen (mit Rollback).
+      await swapVerifiedDirectory(destUri, stagingUri, version);
     } catch (error) {
-      // Halb entpacktes Paket nie zuruecklassen — sonst glaubt installedVersions,
-      // eine brauchbare Version zu sehen.
-      await deleteDirectoryIfExists(destUri);
+      // Halb entpackten oder korrupten Staging-Stand nie zurücklassen.
+      await deleteDirectoryIfExists(stagingUri);
       throw error;
     }
-
-    // 5. Gegenprobe gegen das Manifest (Dateianzahl + Bytes).
-    report('verify', { version });
-    await verifyExtractedPack(language, version, release);
   } finally {
     // 6. Cache-Zip weg, egal wie es ausgegangen ist.
     report('cleanup', { version });
@@ -279,6 +322,7 @@ async function installiere(language: PackLanguage, options: InstallPackOptions):
   }
 
   // 6b. Aktivieren, Loader-Cache verwerfen, alte Versionen wegraeumen.
+  throwIfAborted(signal);
   report('activate', { version });
   await activatePack(language, version);
   invalidatePackCache(language);
@@ -303,20 +347,68 @@ async function deleteDirectoryIfExists(uri: string): Promise<void> {
   }
 }
 
+function cleanupStaleCacheZips(cacheRoot: string, language: PackLanguage, currentZipName: string): void {
+  try {
+    const cacheDir = new Directory(cacheRoot);
+    if (!cacheDir.exists) return;
+    const prefix = `thai-pack-${language}-v`;
+    for (const item of cacheDir.list()) {
+      if (item instanceof File && item.name.startsWith(prefix) && item.name.endsWith('.zip') && item.name !== currentZipName) {
+        try {
+          if (item.exists) item.delete();
+        } catch {
+          // Altlast darf die neue Installation nicht blockieren.
+        }
+      }
+    }
+  } catch {
+    // Cache-Auflistung ist best-effort.
+  }
+}
+
+async function swapVerifiedDirectory(destUri: string, stagingUri: string, version: number): Promise<void> {
+  const backupUri = `${destUri}.old`;
+  const destDir = new Directory(destUri);
+  const stagingDir = new Directory(stagingUri);
+  const backupDir = new Directory(backupUri);
+  const destName = `v${version}`;
+  const backupName = `${destName}.old`;
+
+  await deleteDirectoryIfExists(backupUri);
+  let movedOld = false;
+  if (destDir.exists) {
+    destDir.rename(backupName);
+    movedOld = true;
+  }
+  try {
+    stagingDir.rename(destName);
+  } catch (error) {
+    if (movedOld) {
+      try {
+        if (!new Directory(destUri).exists && backupDir.exists) {
+          backupDir.rename(destName);
+        }
+      } catch {
+        // Rollback best-effort; ursprünglicher Fehler bleibt sichtbar.
+      }
+    }
+    throw error;
+  }
+  await deleteDirectoryIfExists(backupUri);
+}
+
 /**
  * Prueft das entpackte Paket gegen das Manifest: jede Datei da und
  * dateigenau gross, Summen stimmen. sha256 je Datei folgt mit
  * expo-crypto (TODO, siehe Kopf).
  */
 async function verifyExtractedPack(
-  language: PackLanguage,
-  version: number,
+  dirUri: string,
   release: PackReleaseInfo
 ): Promise<void> {
-  const destUri = installedPackUri(language, version) as string;
   let bytes = 0;
   for (const file of release.files) {
-    const extracted = new File(`${destUri}/${file.path}`);
+    const extracted = new File(`${dirUri}/${file.path}`);
     if (!extracted.exists) {
       throw new PackInstallError(`Entpacktes Paket unvollstaendig: ${file.path} fehlt.`, 'verify');
     }

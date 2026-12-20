@@ -1,5 +1,5 @@
 import { levelLabelKey } from '@/lib/learning-stages';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, TextInput, View } from 'react-native';
 
 import { ENTER_PRUEFT } from './sentence-input';
@@ -72,34 +72,57 @@ export function RoleplayRunner({
 
   // `szenen`: alle passenden Szenen (null = lädt noch); `szene`: gewählte Szene; `stufe`: Index der aktuellen
   // Skriptzeile; `eigene`/`sichere`: beantwortete eigene Zeilen und davon mit Bewertung „Schwer“ oder besser.
-  const [szenen, setSzenen] = useState<ConversationSituation[] | null>(null);
-  const [szene, setSzene] = useState<ConversationSituation | null>(null);
+  const loadKey = `${sprache}:${uiLanguage}:${situationId ?? ''}`;
+  const [loaded, setLoaded] = useState<{
+    key: string;
+    szenen: ConversationSituation[];
+    defaultSzene: ConversationSituation | null;
+  } | null>(null);
+  const [selected, setSelected] = useState<{ key: string; szene: ConversationSituation | null } | null>(null);
   const [stufe, setStufe] = useState(0);
   const [eigene, setEigene] = useState(0);
   const [sichere, setSichere] = useState(0);
+  const advancedStepRef = useRef<string | null>(null);
+  const szenen = loaded?.key === loadKey ? loaded.szenen : null;
+  const szene = selected?.key === loadKey
+    ? selected.szene
+    : loaded?.key === loadKey
+      ? loaded.defaultSzene
+      : null;
+
+  const startSzene = (nextSzene: ConversationSituation) => {
+    advancedStepRef.current = null;
+    setSelected({ key: loadKey, szene: nextSzene });
+    setStufe(0);
+    setEigene(0);
+    setSichere(0);
+  };
 
   // Szenen der Lernsprache laden (Richtung endet auf `_to_<Lernsprache>`); mit `situationId` startet direkt diese.
   // Beim Verlassen oder Sprachwechsel verstummt die Wiedergabe der Partnerzeile.
   useEffect(() => {
     let cancelled = false;
-    setSzene(null);
+    advancedStepRef.current = null;
     loadSituations()
       .then((alle) => {
         if (cancelled) return;
         const matching = alle.filter((s) => s.direction.endsWith(`_to_${sprache}`))
           .filter((s) => !situationId || s.id === situationId)
           .map((s) => localizedSituation(s, uiLanguage));
-        setSzenen(matching);
-        if (situationId) setSzene(matching[0] ?? null);
+        setLoaded({
+          key: loadKey,
+          szenen: matching,
+          defaultSzene: situationId ? (matching[0] ?? null) : null,
+        });
       })
       .catch(() => {
-        if (!cancelled) setSzenen([]);
+        if (!cancelled) setLoaded({ key: loadKey, szenen: [], defaultSzene: null });
       });
     return () => {
       cancelled = true;
       void stopPronunciation();
     };
-  }, [sprache, uiLanguage, situationId]);
+  }, [sprache, uiLanguage, situationId, loadKey]);
 
   if (szenen === null) {
     return (
@@ -131,12 +154,7 @@ export function RoleplayRunner({
             {t('roleplay.pick')}
           </ThemedText>
           <Pressable
-            onPress={() => {
-              setSzene(szenen[Math.floor(Math.random() * szenen.length)]);
-              setStufe(0);
-              setEigene(0);
-              setSichere(0);
-            }}
+            onPress={() => startSzene(szenen[Math.floor(Math.random() * szenen.length)])}
             accessibilityRole="button"
             accessibilityLabel={t('roleplay.random')}
             style={({ pressed }) => [styles.tapTarget, pressed && styles.pressed]}>
@@ -151,15 +169,10 @@ export function RoleplayRunner({
           <ThemedButton label={t('common.back')} onPress={onExit} />
         </View>
         <View style={styles.szeneListe}>
-          {szenen.slice(0, 40).map((situation) => (
+          {szenen.map((situation) => (
             <Pressable
               key={situation.id}
-              onPress={() => {
-                setSzene(situation);
-                setStufe(0);
-                setEigene(0);
-                setSichere(0);
-              }}
+              onPress={() => startSzene(situation)}
               accessibilityRole="button"
               accessibilityLabel={t('dashboard.cta', { direction: situation.title })}
               style={({ pressed }) => [pressed && styles.pressed]}>
@@ -192,8 +205,9 @@ export function RoleplayRunner({
           <ThemedButton
             label={t('roleplay.otherScene')}
             onPress={() => {
+              advancedStepRef.current = null;
               if (situationId) onExit();
-              else setSzene(null);
+              else setSelected({ key: loadKey, szene: null });
               void stopPronunciation();
             }}
           />
@@ -217,6 +231,9 @@ export function RoleplayRunner({
         hatErkennung={naht.verfuegbar}
         erkennungImBrowser={naht.art === 'browser'}
         onWeiter={(sicher2) => {
+          const stepKey = `${szene.id}:${stufe}`;
+          if (advancedStepRef.current === stepKey) return;
+          advancedStepRef.current = stepKey;
           // Partnerzeilen (Bewertung `null`) zählen nicht; bei eigenen gilt Schwer (2) oder besser als „sicher“.
           if (zeile.speaker === 'learner') {
             setEigene((v) => v + 1);
@@ -268,9 +285,33 @@ function SzeneZeile({
   const [selbstOffen, setSelbstOffen] = useState(false);
   const [hoert, setHoert] = useState(false);
   const [erkennungsFehler, setErkennungsFehler] = useState<ErkennungsFehler | null>(null);
+  const mountedRef = useRef(true);
+  const advancedRef = useRef(false);
+  const playSeqRef = useRef(0);
+  const listeningRef = useRef(false);
+  const recognitionSeqRef = useRef(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      playSeqRef.current += 1;
+      recognitionSeqRef.current += 1;
+      void stopPronunciation();
+    };
+  }, []);
+
+  const weiter = (sicher: Rating | null) => {
+    if (advancedRef.current) return;
+    advancedRef.current = true;
+    recognitionSeqRef.current += 1;
+    void stopPronunciation();
+    onWeiter(sicher);
+  };
 
   // Zeile vorlesen (Clip oder Systemstimme). Fehlt beides, bleibt es still und der Text bleibt sichtbar.
   const spiele = useCallback(() => {
+    const reqId = ++playSeqRef.current;
     void (async () => {
       try {
         const request = {
@@ -278,8 +319,12 @@ function SzeneZeile({
           language: sprache,
           purpose: 'sentence' as const,
         };
-        if (!await hasPronunciationClip(request) && await isLanguageAvailable(sprache) === false) {
-          return;
+        const hasClip = await hasPronunciationClip(request);
+        if (!mountedRef.current || playSeqRef.current !== reqId) return;
+        if (!hasClip) {
+          const available = await isLanguageAvailable(sprache);
+          if (!mountedRef.current || playSeqRef.current !== reqId) return;
+          if (available === false) return;
         }
         await playPronunciationWithStatus(request);
       } catch {
@@ -295,17 +340,37 @@ function SzeneZeile({
 
   // Gesprochene Antwort: Das erkannte Ergebnis wird wie getippter Text geprüft; `hoert` zeigt die laufende Aufnahme.
   const sprechenStarten = () => {
-    if (!erkenne) return;
+    if (!erkenne || listeningRef.current || hoert) return;
+    playSeqRef.current += 1;
+    listeningRef.current = true;
+    const reqId = ++recognitionSeqRef.current;
     setErkennungsFehler(null);
+    setHoert(true);
     void (async () => {
-      const text = await erkenne({
-        language: erkennungsLocale(sprache),
-        onHoeren: setHoert,
-        onFehler: setErkennungsFehler,
-        hinweise: [zeile.thai],
-      });
-      if (text) { setEingabe(text); setErgebnis(compareDialogue(text, zeile.thai, sprache)); }
-      else setHoert(false);
+      try {
+        await stopPronunciation();
+        if (!mountedRef.current || recognitionSeqRef.current !== reqId) return;
+        const text = await erkenne({
+          language: erkennungsLocale(sprache),
+          onHoeren: (aktiv) => {
+            if (mountedRef.current && recognitionSeqRef.current === reqId) setHoert(aktiv);
+          },
+          onFehler: (fehler) => {
+            if (mountedRef.current && recognitionSeqRef.current === reqId) setErkennungsFehler(fehler);
+          },
+          hinweise: [zeile.thai],
+        });
+        if (!mountedRef.current || recognitionSeqRef.current !== reqId) return;
+        if (text) {
+          setEingabe(text);
+          setErgebnis(compareDialogue(text, zeile.thai, sprache));
+        }
+      } finally {
+        if (recognitionSeqRef.current === reqId) {
+          listeningRef.current = false;
+          if (mountedRef.current) setHoert(false);
+        }
+      }
     })();
   };
 
@@ -332,7 +397,7 @@ function SzeneZeile({
                 {t('drill.playAgain')}
               </ThemedText>
             </Pressable>
-            <ThemedButton label={t('common.next')} onPress={() => onWeiter(null)} />
+            <ThemedButton label={t('common.next')} onPress={() => weiter(null)} />
           </View>
         </>
       ) : (
@@ -345,7 +410,13 @@ function SzeneZeile({
               <TextInput
                 value={eingabe}
                 onChangeText={setEingabe}
-                onSubmitEditing={() => { if (eingabe.trim()) setErgebnis(compareDialogue(eingabe, zeile.thai, sprache)); }}
+                onSubmitEditing={() => {
+                  if (!eingabe.trim()) return;
+                  recognitionSeqRef.current += 1;
+                  listeningRef.current = false;
+                  setHoert(false);
+                  setErgebnis(compareDialogue(eingabe, zeile.thai, sprache));
+                }}
                 {...ENTER_PRUEFT}
                 multiline
                 accessibilityLabel={t('production.inputA11y')}
@@ -356,16 +427,27 @@ function SzeneZeile({
                   label={t('dictation.check')}
                   // Leer ergab „Andere Formulierung“ — irreführend (Testlauf 08.10.2026).
                   disabled={!eingabe.trim()}
-                  onPress={() => setErgebnis(compareDialogue(eingabe, zeile.thai, sprache))}
+                  onPress={() => {
+                    recognitionSeqRef.current += 1;
+                    listeningRef.current = false;
+                    setHoert(false);
+                    setErgebnis(compareDialogue(eingabe, zeile.thai, sprache));
+                  }}
                 />
                 {hatErkennung ? (
                   <ThemedButton
                     label={hoert ? t('production.listening') : t('production.speakA11y')}
+                    disabled={hoert}
                     onPress={sprechenStarten}
                   />
                 ) : null}
                 <Pressable
-                  onPress={() => setSelbstOffen(true)}
+                  onPress={() => {
+                    recognitionSeqRef.current += 1;
+                    listeningRef.current = false;
+                    setHoert(false);
+                    setSelbstOffen(true);
+                  }}
                   accessibilityRole="button"
                   accessibilityLabel={t('production.selfRate')}
                   style={({ pressed }) => [styles.tapTarget, pressed && styles.pressed]}>
@@ -404,7 +486,7 @@ function SzeneZeile({
               </ThemedText>
               <ThemedButton
                 label={t('common.next')}
-                onPress={() => onWeiter(bewertungFuerErgebnis(ergebnis.bewertung))}
+                onPress={() => weiter(bewertungFuerErgebnis(ergebnis.bewertung))}
               />
               {ergebnis.bewertung === 'wrong' ? <ThemedButton label={t('production.selfRate')}
                 onPress={() => { setErgebnis(null); setSelbstOffen(true); }} /> : null}
@@ -428,7 +510,7 @@ function SzeneZeile({
                 {SELBST_RATINGS.map(({ rating, key }) => (
                   <Pressable
                     key={rating}
-                    onPress={() => onWeiter(rating)}
+                    onPress={() => weiter(rating)}
                     accessibilityRole="button"
                     accessibilityLabel={t('rating.a11y', { label: t(key) })}
                     style={({ pressed }) => [styles.tapTarget, pressed && styles.pressed]}>

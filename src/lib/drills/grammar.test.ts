@@ -2,7 +2,9 @@ import { POLITE_ITEMS, POLITE_SOURCE } from '@/data/grammar-th';
 import { SER_ESTAR_ITEMS, SER_ESTAR_SOURCE } from '@/data/grammar-es';
 import { VOCABULARY_EN } from '@/test-fixtures/legacy-vocabulary-en';
 import { VOCABULARY_TH } from '@/test-fixtures/legacy-vocabulary';
+import { FIXTURE_CATALOG, FIXTURE_GERMAN, fixtureCatalogWithStages } from '@/test-fixtures/fixture-catalog';
 
+import { setCurrentCatalog } from '../content/catalog-state';
 import { MemoryDataStore, type DataStore } from '../storage';
 import { DRILL_META } from './types';
 
@@ -103,9 +105,17 @@ describe('Konsonantenklassen (Paiboon-Umschrift)', () => {
     expect(frage.visibleHint).toBe(`Huhn · ${name}`);
   });
 
-  it('zeigt ohne Merkwort im Katalog nur die Konsonantensilbe', () => {
-    // ถุง steht nicht im Testkatalog; auf der fr-Brücke gibt es keine Merkwort-Bedeutung.
+  it('zeigt auch ohne Merkwort im Katalog die Paiboon-Umschrift aus foundations.ts', () => {
+    // ถุง steht nicht im Testkatalog, wohl aber in MERKWORT_UMSCHRIFT; auf der fr-Brücke gibt es keine Merkwort-Bedeutung.
     const frage = buildKonsonantenklasseQuestion(konsonant('ถ'), 'fr', 'fr');
+    const name = 'thɔ̌ɔ thǔng'.normalize('NFC');
+    expect(frage.visibleRoman).toBe(name);
+    expect(frage.visibleHint).toBe(name);
+    expect(frage.solutionRoman).toBe(name);
+  });
+
+  it('zeigt ohne hinterlegtes Merkwort nur die Konsonantensilbe', () => {
+    const frage = buildKonsonantenklasseQuestion(konsonant('ถ'), 'fr', 'fr', new Map());
     const silbe = 'thɔ̌ɔ'.normalize('NFC');
     expect(frage.visibleRoman).toBe(silbe);
     expect(frage.visibleHint).toBe(silbe);
@@ -191,6 +201,19 @@ describe('Wort lesen (Deutsch als Ziel)', () => {
     expect(frage.options[frage.correctIndex].label).toBe(entry.term);
     expect(new Set(frage.options.map((option) => option.label)).size).toBe(4);
   });
+
+  it('dedupliziert doppelte Zielwörter in den Ablenkern (L-15)', () => {
+    const entry = pool[0];
+    const dup = { ...pool[1], id: 'dup-1', term: pool[1].term };
+    const dup2 = { ...pool[1], id: 'dup-2', term: pool[1].term };
+    const smallPool = [entry, dup, dup2, pool[2], pool[3]];
+    for (let seed = 1; seed <= 20; seed += 1) {
+      const frage = buildDeutschLesenQuestion(entry, smallPool, seededRandom(seed));
+      const labels = frage.options.map((option) => option.label);
+      expect(labels).toHaveLength(4);
+      expect(new Set(labels).size).toBe(4);
+    }
+  });
 });
 
 describe('Unregelmäßige Verben (Englisch)', () => {
@@ -228,6 +251,61 @@ describe('Unregelmäßige Verben (Englisch)', () => {
     expect(frage.visibleHint).toBe('ความหมาย');
     expect(frage.explanation).not.toMatch(/unregelmäßig|regelmäßig/);
     expect(frage.explanation).toContain(translate('th', 'drill.irregular'));
+  });
+});
+
+describe('Ablenker-Fallback bei kleinem Kandidatenpool (L-1)', () => {
+  afterEach(() => setCurrentCatalog(FIXTURE_CATALOG));
+
+  it('zieht Ablenker aus dem ungefilterten Sprachpool bei kleinem onlyVocabIds', async () => {
+    const store = await freshStore();
+    const irreg = VOCABULARY_EN.filter(canBuildIrregularPastQuestion);
+    const singleId = new Set([irreg[0].id]);
+
+    for (const drill of ['irregularPast', 'partizip'] as const) {
+      const session = await buildDrillSession({ drill, language: 'en', onlyVocabIds: singleId, store, now: T0, seed: 1 });
+      expect(session.available).toBe(1);
+      expect(session.questions).toHaveLength(1);
+      expect(session.questions[0].vocabId).toBe(irreg[0].id);
+      const labels = session.questions[0].options.map((option) => option.label);
+      expect(labels).toHaveLength(4);
+      expect(new Set(labels).size).toBe(4);
+    }
+
+    const lesen = await buildDrillSession({
+      drill: 'deutschLesen',
+      language: 'de',
+      direction: 'th_to_de',
+      onlyVocabIds: new Set([FIXTURE_GERMAN[0].id]),
+      store,
+      now: T0,
+      seed: 1,
+    });
+    expect(lesen.questions).toHaveLength(1);
+    expect(new Set(lesen.questions[0].options.map((option) => option.label)).size).toBe(4);
+  });
+
+  it('wirft nicht auf en pro mit nur einem unregelmäßigen Verb', async () => {
+    const irreg = VOCABULARY_EN.filter(canBuildIrregularPastQuestion);
+    setCurrentCatalog(fixtureCatalogWithStages({ [irreg[0].id]: 'pro' }));
+    const store = await freshStore();
+    const session = await buildDrillSession({ drill: 'irregularPast', language: 'en', stage: 'pro', store, now: T0, seed: 1 });
+    expect(session.available).toBe(1);
+    expect(session.questions).toHaveLength(1);
+    expect(session.questions[0].vocabId).toBe(irreg[0].id);
+    expect(new Set(session.questions[0].options.map((option) => option.label)).size).toBe(4);
+  });
+
+  it('liefert leer statt Exception, wenn insgesamt weniger als 4 Formen existieren', async () => {
+    const irreg = VOCABULARY_EN.filter(canBuildIrregularPastQuestion).slice(0, 2);
+    setCurrentCatalog({
+      ...FIXTURE_CATALOG,
+      entries: FIXTURE_CATALOG.entries.filter((entry) => entry.kind !== 'vocabulary' || irreg.some((item) => item.id === entry.id)),
+    });
+    const store = await freshStore();
+    const session = await buildDrillSession({ drill: 'irregularPast', language: 'en', store, now: T0, seed: 1 });
+    expect(session.questions).toEqual([]);
+    expect(session.available).toBe(0);
   });
 });
 

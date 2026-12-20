@@ -12,8 +12,6 @@ import type { ContentCatalog, ContentKind } from './types';
 jest.unmock('../../content/catalog.json');
 // Vergleiche mit dem echten Katalog brauchen Inhalt; solange er leer ist
 // (frischer Neuaufbau ab 24.10.2026), werden sie übersprungen.
-const mitInhalt = (catalog as { entries: unknown[] }).entries.length > 0;
-const testMitInhalt = mitInhalt ? test : test.skip;
 const hat = (kind: string) => (catalog as { entries: { kind: string }[] }).entries.some((entry) => entry.kind === kind);
 // Größenvergleich und Clip-Index brauchen Hörclips (die meisten Studio-Felder hängen an ihnen).
 const testMitClips = hat('audio') ? test : test.skip;

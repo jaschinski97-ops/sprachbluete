@@ -83,7 +83,10 @@ export function SentenceRunner({ mode, language, anchor = 'de', direction, words
   const task = tasks?.[index];
   const windowMs = mode === 'sentenceRepeat' ? SENTENCE_WINDOWS_MS[round] : 15_000;
   const capture = useMicrophoneCapture({ maxDurationMs: windowMs, allowPlayback: mode === 'shadowing' });
-  const captureRef = useRef(capture); captureRef.current = capture;
+  const captureRef = useRef(capture);
+  useEffect(() => { captureRef.current = capture; }, [capture]);
+  const tRef = useRef(t);
+  useEffect(() => { tRef.current = t; }, [t]);
   const generation = useRef(0);
   const locked = useRef(false);
   const processed = useRef(new WeakSet<CapturedPcm>());
@@ -95,7 +98,8 @@ export function SentenceRunner({ mode, language, anchor = 'de', direction, words
    * Aufnahme jedes neuen Nutzers (Emulator-Test 17.10.2026).
    */
   const permissionPending = useRef(false);
-  const stageRef = useRef(stage); stageRef.current = stage;
+  const stageRef = useRef(stage);
+  useEffect(() => { stageRef.current = stage; }, [stage]);
   const remaining = preparationRemaining(preparedAt, now);
 
   // Die Uhr wird nur gebraucht, solange der Vorbereitungs-Countdown der
@@ -108,22 +112,22 @@ export function SentenceRunner({ mode, language, anchor = 'de', direction, words
     return () => clearInterval(timer);
   }, [countingDown]);
   useEffect(() => {
+    const genRef = generation;
     const sub = AppState.addEventListener('change', state => {
       if (state === 'active' || permissionPending.current) return;
       // Im fertigen Ergebnis läuft nichts mehr: Ein System-Dialog (etwa
       // „Sprache laden“ der Worterkennung) darf es nicht verwerfen (29.10.2026).
       if (stageRef.current === 'result') return;
-      generation.current++; active.current = false; locked.current = false;
+      genRef.current++; active.current = false; locked.current = false;
       captureRef.current.cancel(); void stopPronunciation();
       setBusy(false); setStage('prepare'); setResult(null); setHeard(false);
       setPreparedAt(Date.now()); setNow(Date.now());
-      setNotice(t('sentence.interrupted'));
+      setNotice(tRef.current('sentence.interrupted'));
     });
     return () => {
-      sub.remove(); generation.current++; active.current = false;
+      sub.remove(); genRef.current++; active.current = false;
       captureRef.current.cancel(); void stopPronunciation();
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   async function play(concurrentRecording = false): Promise<boolean> {
@@ -168,10 +172,18 @@ export function SentenceRunner({ mode, language, anchor = 'de', direction, words
       if (turn === generation.current) { captureRef.current.clear(); setBusy(false); locked.current = false; }
     }
   }
+  const finishRef = useRef(finish);
+  useEffect(() => { finishRef.current = finish; });
   useEffect(() => {
-    if (capture.lastCapture) void finish(capture.lastCapture);
-    // finish uses refs so a changed capture controller cannot process PCM twice.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    const recording = capture.lastCapture;
+    if (!recording) return;
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (!cancelled) void finishRef.current(recording);
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [capture.lastCapture]);
 
   async function start() {

@@ -10,6 +10,7 @@ import { defaultVoiceFor, loadGeneratorSettings } from '@/lib/providers/settings
 import { createClipGenerationClient } from '@/lib/clips/generator';
 import { runClipBatch } from '@/lib/clips/batch';
 import { clipIdFor } from '@/lib/clips/types';
+import { isLanguageCode } from '@/lib/languages/types';
 import { deleteContent, exportDrafts, studioRequest, type ReportEntry, type StudioState } from './content-client';
 
 type GroupKey = 'failed' | 'unchecked' | 'passed';
@@ -60,33 +61,47 @@ export function ContentReport({ revision }: { revision: number }) {
   // einem Lauf sind das die Ausgeschiedenen, sonst bleibt alles zu.
   const autoOpened = useRef(false);
 
-  // `setRefreshing(true)` bewusst NICHT hier: synchrones setState im Effect
-  // löst Kaskaden-Renderings aus (react-hooks/set-state-in-effect) und wird
-  // nur beim manuellen Aktualisieren gebraucht.
-  async function refresh() {
+  const applyState = useCallback((state: StudioState) => {
+    setReport(state.report);
+    setMessage('');
+    if (!autoOpened.current) {
+      autoOpened.current = true;
+      setOpenGroup(count(state.report.entries, 'failed') > 0 ? 'failed' : null);
+    }
+  }, []);
+
+  const refresh = useCallback(async () => {
     try {
       const state = await studioRequest<StudioState>('/state');
-      setReport(state.report);
-      setMessage('');
-      if (!autoOpened.current) {
-        autoOpened.current = true;
-        setOpenGroup(count(state.report.entries, 'failed') > 0 ? 'failed' : null);
-      }
+      applyState(state);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : String(error));
     } finally {
       setRefreshing(false);
     }
-  }
+  }, [applyState]);
 
   useEffect(() => {
-    void refresh();
-  }, [revision]);
+    let cancelled = false;
+    studioRequest<StudioState>('/state')
+      .then((state) => {
+        if (!cancelled) applyState(state);
+      })
+      .catch((error) => {
+        if (!cancelled) setMessage(error instanceof Error ? error.message : String(error));
+      })
+      .finally(() => {
+        if (!cancelled) setRefreshing(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [revision, applyState]);
 
   const manualRefresh = useCallback(() => {
     setRefreshing(true);
     void refresh();
-  }, []);
+  }, [refresh]);
 
   const counts = useMemo(
     () => ({
@@ -310,7 +325,7 @@ function EntryRow({ entry, onChanged }: { entry: ReportEntry; onChanged: () => v
 
   /**
    * Neu erzeugen: derselbe Clip-Auftrag, neuer Lauf. Ohne Kosten-Rückfrage —
-   * es gibt bewusst keine Kostendialoge (Nutzerentscheidung, AGENTS.md); bis
+   * es gibt bewusst keine Kostendialoge (Nutzerentscheidung, GEMINI.md); bis
    * zum 17.10.2026 stand hier noch einer.
    */
   const neuErzeugen = useCallback(async () => {
@@ -324,9 +339,7 @@ function EntryRow({ entry, onChanged }: { entry: ReportEntry; onChanged: () => v
       // Narrowing vor dem Spec: Sprache und Text kommen aus dem Live-Bericht
       // (Pipeline leitet sie aus dem Dokument ab) — ohne beides kein Lauf.
       const text = entry.text;
-      const language = (['th', 'de', 'en', 'es'] as const).find(
-        (kandidat) => kandidat === entry.language
-      );
+      const language = isLanguageCode(entry.language) ? entry.language : undefined;
       if (!language || !text) throw new Error('Sprache oder Text fehlen im Berichtseintrag.');
       const spec = {
         id: clipIdFor(language, text),

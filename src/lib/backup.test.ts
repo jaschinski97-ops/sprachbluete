@@ -18,10 +18,12 @@ import {
   validateBackupDocument,
 } from './backup';
 import { translate } from './i18n';
+import { createCardState } from './fsrs/fsrs';
 import { loadProfile } from './profile';
-import { loadAllCardStates } from './repository';
+import { loadAllCardStates, rateCard } from './repository';
 import { loadReviewLog, ReviewDayLog } from './review-log';
-import { DataStore, MemoryDataStore } from './storage';
+import { DataStore, MemoryDataStore, TransactionalDataStore } from './storage';
+import { createDataStore as createWebStore } from './storage/backend.web';
 import { FSRSCardState } from './fsrs/types';
 import { loadWordPractice, recordWordPractice } from './word-practice';
 
@@ -180,6 +182,55 @@ describe('buildBackupDocument', () => {
       conversation: 'de_to_th',
     });
   });
+  it('serialisiert buildBackupDocument über die Store-Sperre gegen rateCard (P-4)', async () => {
+    const disk = new Map<string, string>();
+    const persistence = {
+      init: async () => {},
+      get: async (key: string) => disk.get(key) ?? null,
+      set: async (entries: [string, string][]) => {
+        for (const [key, raw] of entries) disk.set(key, raw);
+      },
+    };
+    const store = createWebStore(persistence) as TransactionalDataStore;
+    await store.init();
+    const baseTx = store.withTransactionAsync.bind(store);
+
+    let enteredTx!: () => void;
+    let releaseTx!: () => void;
+    const txReady = new Promise<void>((resolve) => {
+      enteredTx = resolve;
+    });
+    const txGate = new Promise<void>((resolve) => {
+      releaseTx = resolve;
+    });
+
+    store.withTransactionAsync = async <T>(work: (tx: DataStore) => Promise<T>) =>
+      baseTx(async (tx) => {
+        enteredTx();
+        await txGate;
+        return work(tx);
+      });
+
+    const rating = rateCard(createCardState('w1', 'de_to_th', 1_700_000_000_000), 3, store, 1_700_000_000_000);
+    await txReady;
+
+    let backupFinishedEarly = false;
+    const backupPromise = buildBackupDocument(store, 1_700_000_000_000).then((doc) => {
+      backupFinishedEarly = true;
+      return doc;
+    });
+
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(backupFinishedEarly).toBe(false);
+
+    releaseTx();
+    await rating;
+    const doc = await backupPromise;
+    expect(doc.data.cards).toHaveLength(1);
+    expect(doc.data.reviewLog).toHaveLength(1);
+    expect(doc.data.reviewLog[0].total).toBe(1);
+  });
 });
 
 describe('backupFileName', () => {
@@ -282,6 +333,18 @@ describe('validateBackupDocument', () => {
     expect(validateBackupDocument(doc).ok).toBe(false);
   });
 
+  it('lehnt ein Profil mit widersprüchlicher review.direction ab (P-12)', () => {
+    const doc = validDocument();
+    doc.data.profile = {
+      language: 'th',
+      review: { direction: 'de_to_es', mode: 'cards' },
+      conversation: null,
+    };
+    const result = validateBackupDocument(doc);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.key).toBe('backup.errBadProfile');
+  });
+
   it('lehnt ein beschädigtes Profil ab', () => {
     const doc = validDocument();
     doc.data.profile.conversation = 'xx_to_de';
@@ -314,6 +377,25 @@ describe('parseBackupText', () => {
 
   it('wirft bei Überschreitung der Größenbegrenzung', () => {
     expect(() => parseBackupText('x'.repeat(11), 10)).toThrow(/20 MB/);
+  });
+
+  it('misst die Größenbegrenzung in UTF-8-Bytes statt UTF-16-Code-Units (P-12)', () => {
+    // 4 Thai-Zeichen = 4 Code-Units, aber 12 UTF-8-Bytes.
+    expect(() => parseBackupText('ก'.repeat(4), 10)).toThrow(BackupError);
+    // 3 Emoji = 6 UTF-16-Code-Units, aber 12 UTF-8-Bytes.
+    expect(() => parseBackupText('😀'.repeat(3), 10)).toThrow(BackupError);
+
+    // Rückfall ohne TextEncoder zählt Surrogate-Paare und BMP-Zeichen identisch.
+    const holder = globalThis as Record<string, unknown>;
+    const saved = holder.TextEncoder;
+    holder.TextEncoder = undefined;
+    try {
+      expect(() => parseBackupText('ก'.repeat(4), 10)).toThrow(BackupError);
+      expect(() => parseBackupText('😀'.repeat(3), 10)).toThrow(BackupError);
+      expect(() => parseBackupText('ก'.repeat(3), 10)).toThrow(/keine gültige JSON/);
+    } finally {
+      holder.TextEncoder = saved;
+    }
   });
 
   it('liefert übersetzbare Fehler statt nur deutschen Text (Testlauf 16.10.2026)', () => {
@@ -476,6 +558,36 @@ describe('applyBackupToStore', () => {
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.data.learningPath).toEqual([{ id: 'learning-chapter:de_to_es:b', value: true }]);
+  });
+
+  it('schreibt das Profil atomar in derselben Transaktion wie Karten und Protokoll (P-12)', async () => {
+    const disk = new Map<string, string>();
+    const persistence = {
+      init: async () => {},
+      get: async (key: string) => disk.get(key) ?? null,
+      set: async (entries: [string, string][]) => {
+        for (const [key, raw] of entries) disk.set(key, raw);
+      },
+    };
+    const store = createWebStore(persistence) as TransactionalDataStore;
+    await store.init();
+    await store.put('cards', 'alt:de_to_th', makeCard({ vocabId: 'alt' }));
+    await store.put('meta', 'profile', { language: 'en', review: null, conversation: null });
+
+    const baseTx = store.withTransactionAsync.bind(store);
+    store.withTransactionAsync = async <T>(work: (tx: DataStore) => Promise<T>) =>
+      baseTx(async (tx) => {
+        const originalPut = tx.put.bind(tx);
+        tx.put = async (collection, id, value) => {
+          if (collection === 'meta' && id === 'profile') throw new Error('profil-fehler');
+          return originalPut(collection, id, value);
+        };
+        return work(tx);
+      });
+
+    await expect(applyBackupToStore(validDocument().data, store)).rejects.toThrow('profil-fehler');
+    expect((await loadAllCardStates(store)).map((c) => c.vocabId)).toEqual(['alt']);
+    expect((await loadProfile(store)).language).toBe('en');
   });
 
   it('macht doppelte Schlüssel idempotent — der letzte Eintrag gewinnt', async () => {

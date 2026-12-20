@@ -4,6 +4,8 @@ import { StyleSheet, View } from 'react-native';
 
 import { Spacing } from '@/constants/theme';
 import type { VocabEntry } from '@/data/vocab-types';
+import { useLocale } from '@/lib/i18n';
+import { bridgeText } from '@/lib/languages/bridge';
 import { loadVocabImageUri } from '@/lib/repository';
 
 /**
@@ -21,6 +23,7 @@ import { loadVocabImageUri } from '@/lib/repository';
  */
 
 export function VocabImageView({ entry }: { entry: VocabEntry }) {
+  const { uiLanguage } = useLocale();
   // Die Quelle haengt an der Vokabel-ID: Beim Kartenwechsel zeigt der erste
   // Render sonst noch die URI der vorigen Karte.
   const [loaded, setLoaded] = useState<{ id: string; uri: string | null } | null>(null);
@@ -62,7 +65,7 @@ export function VocabImageView({ entry }: { entry: VocabEntry }) {
         source={{ uri }}
         style={styles.image}
         contentFit="cover"
-        accessibilityLabel={`Bild zu ${entry.german}`}
+        accessibilityLabel={bridgeText(entry, uiLanguage).text}
       />
     </View>
   );

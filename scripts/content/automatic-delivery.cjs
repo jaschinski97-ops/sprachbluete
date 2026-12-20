@@ -20,6 +20,7 @@ class AutomaticDelivery {
     this.file = path.join(pipeline.work, 'automatic-delivery.ndjson');
     this.legacyFile = path.join(pipeline.work, 'automatic-delivery.json');
     this.active = null;
+    this.recoveryError = null;
   }
   /** `{ baselineDigest, finalDigest?, entries }` aus Journal oder Altdatei, sonst null. */
   async readCheckpoint() {
@@ -50,33 +51,84 @@ class AutomaticDelivery {
     await fs.rm(this.file, { force: true });
     await fs.rm(this.legacyFile, { force: true });
   }
+  async quarantineLegacy() {
+    const stamp = `${new Date().toISOString().replace(/[:.]/g, '-')}-${crypto.randomUUID().slice(0, 8)}`;
+    const backup = `${this.legacyFile}.corrupt-${stamp}`;
+    await fs.rename(this.legacyFile, backup);
+    return backup;
+  }
+  async removeOrphanWorkAsset(asset, run) {
+    if (!asset) return;
+    if ([...run.entries.values()].some(item => item.asset === asset)) return;
+    if (run.catalog.entries.some(item => item.asset === asset)) return;
+    let stageEntries = [];
+    try {
+      const parsed = JSON.parse(await fs.readFile(this.pipeline.stageFile, 'utf8'));
+      if (Array.isArray(parsed?.entries)) stageEntries = parsed.entries;
+    } catch (error) {
+      if (error.code !== 'ENOENT') return;
+    }
+    if (stageEntries.some(item => item.asset === asset)) return;
+    await fs.rm(path.join(this.pipeline.work, asset), { force: true });
+  }
   async recover() {
     if (this.active) return;
-    const saved = await this.readCheckpoint();
-    if (!saved) return;
-    const catalog = await this.pipeline.catalog();
-    if (hash(catalog) === saved.finalDigest) { await this.clearCheckpoint(); return; }
-    if (hash(catalog) !== saved.baselineDigest) throw Error('Katalog wurde während der automatischen Übernahme extern geändert. Gesicherte Inhalte bleiben erhalten.');
-    const vocabulary = [...catalog.entries, ...saved.entries].filter(e => e.kind === 'vocabulary').map(e => e.document);
-    for (const entry of saved.entries) {
-      assertDocument(entry.kind, entry.document, [...this.pipeline.extraVocabulary, ...vocabulary]);
-      const bytes = entry.asset ? await fs.readFile(path.join(this.pipeline.root, 'assets/content', entry.asset)) : Buffer.alloc(0);
-      if (digestOf(entry.kind, entry.document, bytes) !== entry.digest) throw Error('Gesicherte Inhaltsprüfsumme stimmt nicht.');
-      const situationen = [...catalog.entries, ...saved.entries].filter(e => e.kind === 'situations').map(e => e.document);
-      entry.check = this.pipeline.checkEntry(entry, entry.asset ? path.join(this.pipeline.root, 'assets/content', entry.asset) : undefined, vocabulary, situationen);
-      if (!isDeliverableEntry(entry)) throw Error('Gesicherter Inhalt hat die erneute Prüfung nicht bestanden.');
-      if (entry.check.tone) delete entry.check.tone.track;
-      if (entry.asset) {
-        const target = path.join(this.pipeline.root, 'public/content', entry.asset);
-        await fs.mkdir(path.dirname(target), { recursive: true });
-        await fs.writeFile(target, bytes);
+    let saved;
+    try {
+      saved = await this.readCheckpoint();
+    } catch (error) {
+      if (error instanceof SyntaxError) {
+        let backup = null;
+        try { backup = await this.quarantineLegacy(); } catch { /* Datei bereits weg oder nicht verschiebbar */ }
+        const message = backup
+          ? `Defekte Wiederherstellungsdatei wurde gesichert (${path.basename(backup)}): ${error.message}`
+          : `Defekte Wiederherstellungsdatei konnte nicht gelesen werden: ${error.message}`;
+        this.recoveryError = message;
+        throw Error(message);
       }
+      this.recoveryError = error instanceof Error ? error.message : String(error);
+      throw error;
     }
-    this.active = { token: crypto.randomUUID(), catalog, baselineDigest: saved.baselineDigest,
-      // journal: false — finish schreibt das Journal einmal vollständig neu
-      // (auch aus einer Altdatei), bevor es den Endstand vermerkt.
-      entries: new Map(saved.entries.map(e => [keyOf(e), e])), journal: false, touched: Date.now() };
-    await this.finish(this.active.token);
+    if (!saved) { this.recoveryError = null; return; }
+    try {
+      const catalog = await this.pipeline.catalog();
+      if (hash(catalog) === saved.finalDigest) { await this.clearCheckpoint(); this.recoveryError = null; return; }
+      if (hash(catalog) !== saved.baselineDigest) throw Error('Katalog wurde während der automatischen Übernahme extern geändert. Gesicherte Inhalte bleiben erhalten.');
+      const vocabulary = [];
+      const situationen = [];
+      for (const item of catalog.entries) {
+        if (item.kind === 'vocabulary') vocabulary.push(item.document);
+        else if (item.kind === 'situations') situationen.push(item.document);
+      }
+      for (const item of saved.entries) {
+        if (item.kind === 'vocabulary') vocabulary.push(item.document);
+        else if (item.kind === 'situations') situationen.push(item.document);
+      }
+      const assertVocabulary = [...this.pipeline.extraVocabulary, ...vocabulary];
+      for (const entry of saved.entries) {
+        assertDocument(entry.kind, entry.document, assertVocabulary);
+        const bytes = entry.asset ? await fs.readFile(path.join(this.pipeline.root, 'assets/content', entry.asset)) : Buffer.alloc(0);
+        if (digestOf(entry.kind, entry.document, bytes) !== entry.digest) throw Error('Gesicherte Inhaltsprüfsumme stimmt nicht.');
+        entry.check = this.pipeline.checkEntry(entry, entry.asset ? path.join(this.pipeline.root, 'assets/content', entry.asset) : undefined, vocabulary, situationen);
+        if (!isDeliverableEntry(entry)) throw Error('Gesicherter Inhalt hat die erneute Prüfung nicht bestanden.');
+        if (entry.check.tone) delete entry.check.tone.track;
+        if (entry.asset) {
+          const target = path.join(this.pipeline.root, 'public/content', entry.asset);
+          await fs.mkdir(path.dirname(target), { recursive: true });
+          await fs.writeFile(target, bytes);
+        }
+      }
+      this.active = { token: crypto.randomUUID(), catalog, baselineDigest: saved.baselineDigest,
+        // journal: false — finish schreibt das Journal einmal vollständig neu
+        // (auch aus einer Altdatei), bevor es den Endstand vermerkt.
+        entries: new Map(saved.entries.map(e => [keyOf(e), e])), journal: false, touched: Date.now() };
+      await this.finish(this.active.token);
+      this.recoveryError = null;
+    } catch (error) {
+      this.active = null;
+      this.recoveryError = error instanceof Error ? error.message : String(error);
+      throw error;
+    }
   }
   async begin() {
     if (this.active) throw Error('Eine automatische Inhaltsübernahme läuft bereits.');
@@ -86,6 +138,7 @@ class AutomaticDelivery {
       // Der Wortschatz des Laufs — Katalog plus das, was im Lauf dazukommt.
       // Bilder und die Tonprüfung lesen ihn, ohne die Platte zu fragen.
       vocabulary: new Map(catalog.entries.filter(e => e.kind === 'vocabulary').map(e => [e.id, e.document])),
+      situations: new Map(catalog.entries.filter(e => e.kind === 'situations').map(e => [e.id, e.document])),
       journal: false,
       budgetBytes: catalog.entries.reduce((sum, entry) => sum + shippingBytes(entry), 0), touched: Date.now() };
     return { token: this.active.token };
@@ -108,7 +161,11 @@ class AutomaticDelivery {
   }
   async accept(token, payload) {
     const run = this.require(token);
-    const entry = await this.pipeline.stage(payload, { catalog: run.catalog, vocabulary: [...run.vocabulary.values()] }).catch((error) => {
+    const entry = await this.pipeline.stage(payload, {
+      catalog: run.catalog,
+      vocabulary: [...run.vocabulary.values()],
+      situations: [...run.situations.values()],
+    }).catch((error) => {
       // Ein Eintrag, der den Vertrag verletzt, betrifft nur sich selbst.
       if (/Vertrag/.test(error.message)) error.abgelehnt = true;
       throw error;
@@ -121,7 +178,10 @@ class AutomaticDelivery {
     }
     const previous = run.entries.get(keyOf(entry)) ?? run.catalog.entries.find(item => keyOf(item) === keyOf(entry));
     const budgetBytes = run.budgetBytes - (previous ? shippingBytes(previous) : 0) + shippingBytes(entry);
-    if (budgetBytes > BUDGET) throw Error('Inhaltsbudget überschritten; dieser Eintrag bleibt im Stage.');
+    if (budgetBytes > BUDGET) {
+      await this.removeOrphanWorkAsset(entry.asset, run);
+      throw Error('Inhaltsbudget überschritten; dieser Eintrag wurde nicht übernommen.');
+    }
     if (entry.asset) {
       const bytes = await fs.readFile(path.join(this.pipeline.work, entry.asset));
       for (const directory of ['assets/content', 'public/content']) {
@@ -142,6 +202,7 @@ class AutomaticDelivery {
     await fs.appendFile(this.file, JSON.stringify({ entry: delivered }) + '\n');
     run.entries.set(keyOf(delivered), delivered);
     if (delivered.kind === 'vocabulary') run.vocabulary.set(delivered.id, delivered.document);
+    if (delivered.kind === 'situations') run.situations.set(delivered.id, delivered.document);
     run.budgetBytes = budgetBytes; run.touched = Date.now();
     return delivered;
   }

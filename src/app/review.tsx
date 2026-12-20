@@ -272,6 +272,7 @@ export default function ReviewScreen() {
       subtitle={t('review.subtitle')}
       headerAction={<ZurueckZurUebersicht />}>
       <ReviewBody
+        key={direction}
         direction={direction}
         mode={mode}
         chapterParam={typeof params.kapitel === 'string' ? params.kapitel : null}
@@ -281,7 +282,7 @@ export default function ReviewScreen() {
         onOpen={open}
         onSwitch={() => {
           remember(null);
-          router.setParams({ direction: undefined, mode: undefined, waehlen: '1' });
+          router.setParams({ direction: undefined, mode: undefined, waehlen: '1', kapitel: undefined, bereich: undefined });
         }}
         onRemember={remember}
         onExit={() => {
@@ -305,6 +306,31 @@ export default function ReviewScreen() {
  * erwischt; im Web-Build fiel genau das auf. Der Effekt hängt an dem, was
  * wirklich offen ist, und trifft damit alle drei.
  */
+const EMPTY_LIST: string[] = [];
+const EMPTY_PRACTISED: Record<string, string[]> = {};
+const EMPTY_CHECKS: Record<string, CheckRecord> = {};
+
+type ChaptersState = {
+  direction: PairDirection;
+  chapters: LearningChapter[];
+  finished: string[];
+  practised: Record<string, string[]>;
+  checks: Record<string, CheckRecord>;
+  error: string | null;
+};
+
+type PracticeContext = {
+  mode: Mode;
+  chapter: LearningChapter | null;
+  foundations: boolean;
+  writingPack: VocabEntry[] | null;
+};
+
+type PracticeState = PracticeContext & {
+  prevMode?: Mode;
+  prev?: PracticeContext | null;
+};
+
 function ReviewBody({
   direction,
   mode,
@@ -334,16 +360,38 @@ function ReviewBody({
   const [openArea, setOpenArea] = useState<TranslationKey | null>(null);
   const [areaFocus, setAreaFocus] = useState(false);
   const clearAreaFocus = useCallback(() => setAreaFocus(false), []);
-  const [writingPack, setWritingPack] = useState<VocabEntry[] | null>(null);
-  const [chapters, setChapters] = useState<LearningChapter[] | null>(null);
-  const [finished, setFinished] = useState<string[]>([]);
-  const [practised, setPractised] = useState<Record<string, string[]>>({});
-  const [checks, setChecks] = useState<Record<string, CheckRecord>>({});
-  const [selectedChapterId, setSelectedChapterId] = useState<string | null>(null);
-  const [practiceChapter, setPracticeChapter] = useState<LearningChapter | null>(null);
+  const [practice, setPractice] = useState<PracticeState | null>(null);
+  // Übergangs-Snapshot verwerfen, sobald `router.setParams` den Zielmodus geliefert hat,
+  // damit ein späterer Deep-Link ohne `?kapitel=` keine alten Kapiteldaten erbt.
+  if (practice && practice.prevMode !== undefined && practice.mode === mode) {
+    setPractice({
+      mode: practice.mode,
+      chapter: practice.chapter,
+      foundations: practice.foundations,
+      writingPack: practice.writingPack,
+    });
+  }
+  const activePractice: PracticeContext | null = practice
+    ? practice.mode === mode
+      ? practice
+      : practice.prevMode === mode
+        ? practice.prev ?? null
+        : null
+    : null;
+  const practiceChapter = activePractice?.chapter ?? null;
   // Kapitel 0 ist kein Dialogkapitel — eigener Merker für „Weiter: …“.
-  const [foundationsPractice, setFoundationsPractice] = useState(false);
-  const [chapterError, setChapterError] = useState<string | null>(null);
+  const foundationsPractice = activePractice?.foundations ?? false;
+  const writingPack = activePractice?.writingPack ?? null;
+
+  const [chaptersState, setChaptersState] = useState<ChaptersState | null>(null);
+  const currentChapters = chaptersState?.direction === direction ? chaptersState : null;
+  const chapters = currentChapters?.chapters ?? null;
+  const finished = currentChapters?.finished ?? EMPTY_LIST;
+  const practised = currentChapters?.practised ?? EMPTY_PRACTISED;
+  const checks = currentChapters?.checks ?? EMPTY_CHECKS;
+  const chapterError = currentChapters?.error ?? null;
+  const [now, setNow] = useState(() => Date.now());
+  const [selectedChapterId, setSelectedChapterId] = useState<string | null>(null);
   const [finishing, setFinishing] = useState(false);
   const scrollRef = useRef<ScrollView>(null);
   const chapterWordIds = useMemo(
@@ -353,6 +401,12 @@ function ReviewBody({
   const sprache = targetLanguageOf(direction);
   // Für welche Richtung die Kapitel zuletzt vollständig geladen wurden.
   const chaptersDirection = useRef<PairDirection | null>(null);
+  const chapterParamRef = useRef(chapterParam);
+  const onChapterResolvedRef = useRef(onChapterResolved);
+  useEffect(() => {
+    chapterParamRef.current = chapterParam;
+    onChapterResolvedRef.current = onChapterResolved;
+  }, [chapterParam, onChapterResolved]);
 
   // Anfänger · Fortgeschritten · Profi (Nutzerwunsch 04.10.2026). Die Wahl
   // gilt seit 18.10.2026 für den ganzen Lern-Reiter — neue Karten, Übungen,
@@ -379,32 +433,52 @@ function ReviewBody({
   // Übungen nur den Stoff der gewählten Stufe.
   const freeStage = practiceChapter ? undefined : stage;
 
+  const setChapterPractised = useCallback((chapterId: string, steps: string[]) => {
+    setChaptersState((prev) => {
+      if (!prev || prev.direction !== direction) return prev;
+      return { ...prev, practised: { ...prev.practised, [chapterId]: steps } };
+    });
+  }, [direction]);
+
+  const handleExit = useCallback(() => {
+    setPractice(null);
+    onExit();
+  }, [onExit]);
+
   useEffect(() => {
     // Auch eine Übung, die über eine Adresse startet (Fortschritt → „Üben“),
     // braucht die Kapitel einmal: Ohne eigene Stufenwahl bestimmt das nächste
     // offene Kapitel die Stufe.
     if (mode !== 'path' && chaptersDirection.current === direction) return;
     let cancelled = false;
-    if (mode === 'path') {
-      // Neu laden; bricht man ab, lädt die nächste Übung selbst nach.
-      chaptersDirection.current = null;
-      setChapters(null);
-    }
-    setChapterError(null);
     void (async () => {
       try {
         const progress = await loadChapterProgress(direction);
         if (!cancelled) {
           chaptersDirection.current = direction;
-          setChapters(progress.chapters);
-          setFinished(progress.finished);
-          setPractised(progress.practised);
-          setChecks(progress.checks);
+          setNow(Date.now());
+          setChaptersState({
+            direction,
+            chapters: progress.chapters,
+            finished: progress.finished,
+            practised: progress.practised,
+            checks: progress.checks,
+            error: null,
+          });
         }
       } catch (error) {
         if (!cancelled) {
-          setChapters([]);
-          setChapterError(messageOf(error));
+          chaptersDirection.current = direction;
+          setNow(Date.now());
+          setChaptersState((prev) => ({
+            direction,
+            chapters: prev?.direction === direction ? prev.chapters : [],
+            finished: prev?.direction === direction ? prev.finished : [],
+            practised: prev?.direction === direction ? prev.practised : {},
+            checks: prev?.direction === direction ? prev.checks : {},
+            error: messageOf(error),
+          }));
+          if (chapterParamRef.current) onChapterResolvedRef.current();
         }
       }
     })();
@@ -427,21 +501,31 @@ function ReviewBody({
   // Einen Kapitelschritt öffnen und als geübt merken (Häkchen in der Liste).
   const openChapterStep = (picked: Mode, chapter: LearningChapter) => {
     void markStepPractised(direction, chapter.id, picked)
-      .then((steps) => setPractised((current) => ({ ...current, [chapter.id]: steps })))
+      .then((steps) => setChapterPractised(chapter.id, steps))
       .catch(() => {});
-    setWritingPack(null);
-    setPracticeChapter(chapter);
-    setFoundationsPractice(false);
+    setPractice({
+      mode: picked,
+      prevMode: mode,
+      prev: activePractice,
+      chapter,
+      foundations: false,
+      writingPack: null,
+    });
     onOpen(direction, picked);
     scrollRef.current?.scrollTo({ y: 0, animated: false });
   };
   const openFoundationStep = (picked: Mode) => {
     void markStepPractised(direction, FOUNDATIONS_ID, picked)
-      .then((steps) => setPractised((current) => ({ ...current, [FOUNDATIONS_ID]: steps })))
+      .then((steps) => setChapterPractised(FOUNDATIONS_ID, steps))
       .catch(() => {});
-    setWritingPack(null);
-    setPracticeChapter(null);
-    setFoundationsPractice(true);
+    setPractice({
+      mode: picked,
+      prevMode: mode,
+      prev: activePractice,
+      chapter: null,
+      foundations: true,
+      writingPack: null,
+    });
     onOpen(direction, picked);
     scrollRef.current?.scrollTo({ y: 0, animated: false });
   };
@@ -457,38 +541,58 @@ function ReviewBody({
 
   // Ein Kapitel aus der Adresse (Startseite „Weiter lernen“) übernehmen,
   // sobald die Kapitel geladen sind — einmal, dann verschwindet der Parameter.
-  useEffect(() => {
-    if (!chapterParam || chapters === null || chaptersDirection.current !== direction) return;
+  const chapterKey = chapterParam && chapters !== null ? `${direction}:${mode}:${chapterParam}` : null;
+  const [handledChapterKey, setHandledChapterKey] = useState<string | null>(null);
+  if (chapterKey && chapters !== null && chapterKey !== handledChapterKey) {
+    setHandledChapterKey(chapterKey);
     const chapter = chapters.find((item) => item.id === chapterParam);
     if (mode === 'path') {
       setSelectedChapterId(chapterParam);
     } else if (chapterParam === FOUNDATIONS_ID) {
-      setPracticeChapter(null);
-      setFoundationsPractice(true);
-      void markStepPractised(direction, FOUNDATIONS_ID, mode)
-        .then((saved) => setPractised((current) => ({ ...current, [FOUNDATIONS_ID]: saved })))
-        .catch(() => {});
+      setPractice({ mode, chapter: null, foundations: true, writingPack: null });
     } else if (chapter) {
-      setPracticeChapter(chapter);
-      setFoundationsPractice(false);
-      void markStepPractised(direction, chapter.id, mode)
-        .then((saved) => setPractised((current) => ({ ...current, [chapter.id]: saved })))
-        .catch(() => {});
+      setPractice({ mode, chapter, foundations: false, writingPack: null });
+    }
+  } else if (!chapterParam && handledChapterKey !== null) {
+    setHandledChapterKey(null);
+  }
+  useEffect(() => {
+    if (!chapterParam || chapters === null || chaptersDirection.current !== direction) return;
+    let cancelled = false;
+    const chapter = chapters.find((item) => item.id === chapterParam);
+    if (mode !== 'path') {
+      if (chapterParam === FOUNDATIONS_ID) {
+        void markStepPractised(direction, FOUNDATIONS_ID, mode)
+          .then((saved) => { if (!cancelled) setChapterPractised(FOUNDATIONS_ID, saved); })
+          .catch(() => {});
+      } else if (chapter) {
+        void markStepPractised(direction, chapter.id, mode)
+          .then((saved) => { if (!cancelled) setChapterPractised(chapter.id, saved); })
+          .catch(() => {});
+      }
     }
     onChapterResolved();
+    return () => { cancelled = true; };
     // Nur beim Laden der Kapitel oder einem neuen Parameter.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chapterParam, chapters, direction]);
   const waitingForChapter = Boolean(chapterParam) && mode !== 'path';
 
   // „Frei üben“ (Startseite): den Bereich aufklappen und hinscrollen.
-  useEffect(() => {
-    if (areaParam === null) return;
-    const group = groupsForDirection(direction)[areaParam];
-    if (group && mode === 'path') {
+  const areaKey = areaParam !== null && mode === 'path' ? `${direction}:${areaParam}` : null;
+  const [handledAreaKey, setHandledAreaKey] = useState<string | null>(null);
+  if (areaKey && areaKey !== handledAreaKey) {
+    setHandledAreaKey(areaKey);
+    const group = groupsForDirection(direction)[areaParam!];
+    if (group) {
       setOpenArea(group.label);
       setAreaFocus(true);
     }
+  } else if (areaParam === null && handledAreaKey !== null) {
+    setHandledAreaKey(null);
+  }
+  useEffect(() => {
+    if (areaParam === null) return;
     onAreaResolved();
     // Nur bei einem neuen Parameter.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -499,7 +603,7 @@ function ReviewBody({
   // Ohne geöffnetes Kapitel (z. B. nach Neuladen der Seite) prüft der Check
   // das gewählte oder das nächste offene Kapitel.
   // Ein fälliger Nachtest geht neuen Kapitelschritten vor (Festigen vor Neuem).
-  const recheck = chapters ? dueRecheck(chapters, finished, checks, Date.now()) : null;
+  const recheck = chapters ? dueRecheck(chapters, finished, checks, now) : null;
   const checkChapter = practiceChapter
     ?? chapters?.find((item) => item.id === selectedChapterId)
     ?? recheck
@@ -511,7 +615,7 @@ function ReviewBody({
     else if (next.step && next.chapter) openChapterStep(next.step[0], next.chapter);
     else {
       setSelectedChapterId(next.chapterId);
-      onExit();
+      handleExit();
     }
   };
   const upcomingLabel = (next: NextStep) => next.step
@@ -523,16 +627,32 @@ function ReviewBody({
     setFinishing(true);
     try {
       await finishChapter(direction, chapterId);
+      const currentNow = Date.now();
+      setNow(currentNow);
       // Auch ohne Check kommt nach drei Wochen ein Nachtest (Kapitel 0 hat keinen).
-      if (chapterId !== FOUNDATIONS_ID) {
-        const record = await scheduleFirstRecheck(direction, chapterId, Date.now());
-        setChecks((current) => ({ ...current, [chapterId]: record }));
-      }
+      const record = chapterId !== FOUNDATIONS_ID
+        ? await scheduleFirstRecheck(direction, chapterId, currentNow)
+        : null;
       const done = [...new Set([...finished, chapterId])];
-      setFinished(done);
+      setChaptersState((prev) => {
+        if (!prev || prev.direction !== direction) return prev;
+        return {
+          ...prev,
+          finished: [...new Set([...prev.finished, chapterId])],
+          checks: record ? { ...prev.checks, [chapterId]: record } : prev.checks,
+          error: null,
+        };
+      });
       setSelectedChapterId(chapters?.find((item) => !done.includes(item.id))?.id ?? chapterId);
     } catch (error) {
-      setChapterError(messageOf(error));
+      setChaptersState((prev) => ({
+        direction,
+        chapters: prev?.direction === direction ? prev.chapters : [],
+        finished: prev?.direction === direction ? prev.finished : [],
+        practised: prev?.direction === direction ? prev.practised : {},
+        checks: prev?.direction === direction ? prev.checks : {},
+        error: messageOf(error),
+      }));
       throw error;
     } finally {
       setFinishing(false);
@@ -541,11 +661,19 @@ function ReviewBody({
 
   // Ergebnis eines Kapitel-Checks oder Nachtests speichern.
   const saveCheck = async (chapterId: string, kind: CheckKind, passed: boolean) => {
-    const record = await saveCheckResult(direction, chapterId, kind, passed, Date.now());
-    if (record) setChecks((current) => ({ ...current, [chapterId]: record }));
+    const currentNow = Date.now();
+    const record = await saveCheckResult(direction, chapterId, kind, passed, currentNow);
+    setNow(currentNow);
+    setChaptersState((prev) => {
+      if (!prev || prev.direction !== direction) return prev;
+      return {
+        ...prev,
+        checks: record ? { ...prev.checks, [chapterId]: record } : prev.checks,
+        finished: kind === 'first' && passed ? [...new Set([...prev.finished, chapterId])] : prev.finished,
+      };
+    });
     if (kind === 'first' && passed) {
       const done = [...new Set([...finished, chapterId])];
-      setFinished(done);
       setSelectedChapterId(chapters?.find((item) => !done.includes(item.id))?.id ?? chapterId);
     }
     return record;
@@ -570,18 +698,23 @@ function ReviewBody({
             : direction
       }>
       {mode === 'heute' ? (
-        stageReady ? <TodayRoundRunner
-          key={direction}
-          direction={direction}
-          stage={stage}
-          onExit={onExit}
-          onContinue={recheck
-            ? {
-                label: t('home.todayRecheck', { chapter: situationTranslation(recheck.situation, uiLanguage).title }),
-                onPress: () => openChapterStep('kapitelCheck', recheck),
-              }
-            : upcoming ? { label: upcomingLabel(upcoming), onPress: () => continueWith(upcoming) } : undefined}
-        /> : null
+        <>
+          {chapterError ? <ThemedText type="small" themeColor="textSecondary">
+            {t('common.loadFailed', { message: chapterError })}
+          </ThemedText> : null}
+          {stageReady ? <TodayRoundRunner
+            key={`${direction}:${stage}`}
+            direction={direction}
+            stage={stage}
+            onExit={handleExit}
+            onContinue={recheck
+              ? {
+                  label: t('home.todayRecheck', { chapter: situationTranslation(recheck.situation, uiLanguage).title }),
+                  onPress: () => openChapterStep('kapitelCheck', recheck),
+                }
+              : upcoming ? { label: upcomingLabel(upcoming), onPress: () => continueWith(upcoming) } : undefined}
+          /> : null}
+        </>
       ) : mode === 'path' ? (
         <>
           <LearnPath
@@ -611,9 +744,7 @@ function ReviewBody({
                 openChapterStep(picked, chapter);
                 return;
               }
-              setWritingPack(null);
-              setPracticeChapter(null);
-              setFoundationsPractice(false);
+              setPractice(null);
               onOpen(direction, picked);
             }}
           />
@@ -626,7 +757,7 @@ function ReviewBody({
               (Nutzertest 17.10.2026). */}
           <View style={styles.exerciseHeader}>
             <View style={styles.exerciseActions}>
-              <ThemedButton label={t('common.back')} onPress={onExit} />
+              <ThemedButton label={t('common.back')} onPress={handleExit} />
               {nextStep && (practiceChapter || inFoundations) ? (
                 <ThemedButton
                   label={t('path.nextStep', { step: `${stepIndex + 2}. ${t(nextStep[1])}` })}
@@ -641,31 +772,32 @@ function ReviewBody({
             </ThemedText>
           </View>
 
+          {chapterError ? <ThemedText type="small" themeColor="textSecondary">
+            {t('common.loadFailed', { message: chapterError })}
+          </ThemedText> : null}
+
           {!stageReady || waitingForChapter ? null : isFoundationMode(mode) ? (
-        <FoundationsRunner key={`${direction}:${mode}`} mode={mode} direction={direction} onExit={onExit} />
+        <FoundationsRunner key={`${direction}:${mode}`} mode={mode} direction={direction} onExit={handleExit} />
       ) : practiceChapter && chapterGrammar ? (
         <ChapterGrammarRunner
-          key={`${practiceChapter.id}:${mode}`}
+          key={`${direction}:${practiceChapter.id}:${mode}`}
           situation={practiceChapter.situation}
           direction={direction}
           // CHAPTER_GRAMMAR_MODES sind ausnahmslos Drill-Kennungen.
           drill={mode as DrillId}
-          onExit={onExit}
+          onExit={handleExit}
         />
       ) : mode === 'kapitelCheck' ? (
         checkChapter ? (
           <ChapterCheckRunner
-            key={checkChapter.id}
+            key={`${direction}:${checkChapter.id}`}
             chapter={checkChapter}
             direction={direction}
-            kind={checkKind(finished.includes(checkChapter.id), checks[checkChapter.id], Date.now())}
+            kind={checkKind(finished.includes(checkChapter.id), checks[checkChapter.id], now)}
             record={checks[checkChapter.id] ?? null}
             onResult={(kind, passed) => saveCheck(checkChapter.id, kind, passed)}
-            onNextChapter={() => {
-              setPracticeChapter(null);
-              onExit();
-            }}
-            onExit={onExit}
+            onNextChapter={handleExit}
+            onExit={handleExit}
           />
         ) : (
           <ThemedText type="small" themeColor="textSecondary">
@@ -674,6 +806,7 @@ function ReviewBody({
         )
       ) : mode === 'grammatikRegeln' ? (
         <GrammarOverview
+          key={`${direction}:${stage}`}
           direction={direction}
           chapters={chapters}
           finished={finished}
@@ -681,9 +814,9 @@ function ReviewBody({
           checks={checks}
           stage={stage}
           onOpenChapter={(chapterId) => {
-            setPracticeChapter(null);
+            setPractice(null);
             setSelectedChapterId(chapterId);
-                  onExit();
+            onExit();
           }}
         />
       ) : mode === 'cards' ? (
@@ -693,38 +826,45 @@ function ReviewBody({
           stage={freeStage}
           situation={practiceChapter?.situation}
           onWrite={(entries) => {
-            setWritingPack(entries);
+            setPractice({
+              mode: 'writing',
+              prevMode: mode,
+              prev: activePractice,
+              chapter: null,
+              foundations: false,
+              writingPack: entries,
+            });
             onOpen(direction, 'writing');
           }}
           onReveal={() => scrollRef.current?.scrollToEnd({ animated: true })}
-          key={direction}
+          key={`${direction}:${practiceChapter?.id ?? freeStage ?? 'all'}`}
         />
       ) : mode === 'tempo' ? (
-        <TempoRunner key={`${direction}:tempo`} direction={direction} passedChapterWords={passedChapterWords} onExit={onExit} />
+        <TempoRunner key={`${direction}:tempo`} direction={direction} passedChapterWords={passedChapterWords} onExit={handleExit} />
       ) : mode === 'wortliste' ? (
-        <WordListRunner key={`${direction}:wortliste`} direction={direction} stage={freeStage} onExit={onExit} />
+        <WordListRunner key={`${direction}:wortliste:${freeStage ?? 'all'}`} direction={direction} stage={freeStage} onExit={handleExit} />
       ) : mode === 'writing' ? (
         <WritingRunner
-          key={`${direction}:writing`}
+          key={`${direction}:writing:${practiceChapter?.id ?? (writingPack ? 'pack' : freeStage ?? 'all')}`}
           direction={direction}
           entries={writingPack ?? practiceChapter?.vocabulary}
           size={writingPack || practiceChapter ? 20 : undefined}
           stage={freeStage}
-          onExit={onExit}
+          onExit={handleExit}
         />
       ) : mode === 'advanced' ? (
-        <AdvancedLessonRunner key={`${direction}:advanced`} direction={direction} onExit={onExit} />
+        <AdvancedLessonRunner key={`${direction}:advanced`} direction={direction} onExit={handleExit} />
       ) : mode === 'dictation' ? (
         <DictationRunner
-          key={`${direction}:dictation`}
+          key={`${direction}:dictation:${freeStage ?? 'all'}`}
           language={targetLanguageOf(direction)}
           direction={direction}
           stage={freeStage}
-          onExit={onExit}
+          onExit={handleExit}
         />
       ) : mode === 'shadowing' || mode === 'sentenceRepeat' || mode === 'sentenceListening' ? (
         <SentenceRunner
-          key={`${direction}:${mode}`}
+          key={`${direction}:${mode}:${practiceChapter?.id ?? freeStage ?? 'all'}`}
           mode={mode}
           language={targetLanguageOf(direction)}
           anchor={anchorOf(direction)}
@@ -732,22 +872,22 @@ function ReviewBody({
           words={practiceChapter?.vocabulary}
           situation={practiceChapter?.situation}
           learningStage={freeStage}
-          onExit={onExit}
+          onExit={handleExit}
         />
       ) : mode === 'lesestoffe' ? (
-        <ReadingTextsRunner key={direction} direction={direction} situationId={practiceChapter?.id} onExit={onExit} />
+        <ReadingTextsRunner key={`${direction}:${practiceChapter?.id ?? 'all'}`} direction={direction} situationId={practiceChapter?.id} onExit={handleExit} />
       ) : mode === 'sagen' ? (
-        <ProductionRunner key={direction} direction={direction} stage={freeStage} onExit={onExit} />
+        <ProductionRunner key={`${direction}:${freeStage ?? 'all'}`} direction={direction} stage={freeStage} onExit={handleExit} />
       ) : mode === 'rollenspiel' ? (
-        <RoleplayRunner key={direction} direction={direction} situationId={practiceChapter?.id} onExit={onExit} />
+        <RoleplayRunner key={`${direction}:${practiceChapter?.id ?? 'all'}`} direction={direction} situationId={practiceChapter?.id} onExit={handleExit} />
       ) : mode === 'speaking' ? (
         // Thai: die gemessene Tonkontur-Übung (AE-48). Englisch/Spanisch:
         // Nachsprechen mit Musterlösung und ehrlicher Selbst-Einschätzung —
         // eine Kontur-Messung gibt es dort nicht, und behauptet wird keine.
         learningLanguage(targetLanguageOf(direction)).wordSpeaking === 'tone-contour' ? (
-          <SpeakingRunner key={`${direction}:speaking`} direction={direction} stage={freeStage} onExit={onExit} />
+          <SpeakingRunner key={`${direction}:speaking:${freeStage ?? 'all'}`} direction={direction} stage={freeStage} onExit={handleExit} />
         ) : (
-          <WordSpeakingRunner key={`${direction}:speaking`} direction={direction} stage={freeStage} onExit={onExit} />
+          <WordSpeakingRunner key={`${direction}:speaking:${freeStage ?? 'all'}`} direction={direction} stage={freeStage} onExit={handleExit} />
         )
       ) : (
         <DrillRunner
@@ -755,8 +895,8 @@ function ReviewBody({
           direction={direction}
           language={targetLanguageOf(direction)}
           stage={freeStage}
-          key={`${direction}:${mode}`}
-          onExit={onExit}
+          key={`${direction}:${mode}:${freeStage ?? 'all'}`}
+          onExit={handleExit}
         />
       )}
           </>
@@ -1167,38 +1307,94 @@ function CardSession({
 }) {
   const { t } = useLocale();
   const colors = useTheme();
-  const [queue, setQueue] = useState<ReviewItem[] | null>(null);
-  const [queueError, setQueueError] = useState<string | null>(null);
+  const [queueState, setQueueState] = useState<{
+    direction: PairDirection;
+    onlyVocabIds: ReadonlySet<string> | undefined;
+    stage: LearningStage | undefined;
+    reloadKey: number;
+    queue: ReviewItem[] | null;
+    error: string | null;
+    runde: number;
+  } | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
   const [index, setIndex] = useState(0);
   const [revealed, setRevealed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const ratingInFlight = useRef(false);
+  const loadRunRef = useRef(0);
+  const revealTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mountedRef = useRef(true);
   const [rated, setRated] = useState(0);
   const [again, setAgain] = useState(0);
   // Karten bis zu dieser Stelle sind die fällige Runde; dahinter hängen die
   // „Nochmal“-Karten zur Wiederholung in derselben Runde (Nutzertest
   // 17.10.2026: sie kamen erst am nächsten Tag wieder). Die Wiederholung
   // schreibt FSRS NICHT ein zweites Mal fort — die Karte ist schon bewertet.
-  const [runde, setRunde] = useState(0);
+  const isQueueCurrent =
+    queueState !== null &&
+    queueState.direction === direction &&
+    queueState.onlyVocabIds === onlyVocabIds &&
+    queueState.stage === stage &&
+    queueState.reloadKey === reloadKey;
+  const queue = isQueueCurrent ? queueState.queue : null;
+  const queueError = isQueueCurrent ? queueState.error : null;
+  const runde = isQueueCurrent ? queueState.runde : 0;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (revealTimerRef.current !== null) {
+        clearTimeout(revealTimerRef.current);
+        revealTimerRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
-    setQueueError(null);
+    const run = ++loadRunRef.current;
     buildReviewQueue(direction, undefined, undefined, onlyVocabIds, stage)
       .then((items) => {
-        if (cancelled) return;
+        if (cancelled || run !== loadRunRef.current) return;
         const due = items.slice(0, 20);
-        setQueue(due);
-        setRunde(due.length);
+        setIndex(0);
+        setRevealed(false);
+        setRated(0);
+        setAgain(0);
+        setSaveError(null);
+        setQueueState({
+          direction,
+          onlyVocabIds,
+          stage,
+          reloadKey,
+          queue: due,
+          error: null,
+          runde: due.length,
+        });
       })
       .catch((e) => {
-        if (!cancelled) setQueueError(messageOf(e));
+        if (cancelled || run !== loadRunRef.current) return;
+        setIndex(0);
+        setRevealed(false);
+        setRated(0);
+        setAgain(0);
+        setSaveError(null);
+        setQueueState({
+          direction,
+          onlyVocabIds,
+          stage,
+          reloadKey,
+          queue: null,
+          error: messageOf(e),
+          runde: 0,
+        });
       });
     return () => {
       cancelled = true;
     };
-  }, [direction, onlyVocabIds, stage]);
+  }, [direction, onlyVocabIds, stage, reloadKey]);
 
   const rate = useCallback(
     async (rating: Rating) => {
@@ -1206,47 +1402,59 @@ function CardSession({
       const item = queue[index];
       if (!item) return;
       const wiederholung = index >= runde;
+      const run = loadRunRef.current;
 
+      if (revealTimerRef.current !== null) {
+        clearTimeout(revealTimerRef.current);
+        revealTimerRef.current = null;
+      }
       ratingInFlight.current = true;
       setBusy(true);
       setSaveError(null);
       try {
         if (!wiederholung) {
           await rateCard(item.card, rating);
+          if (!mountedRef.current || run !== loadRunRef.current) return;
           setRated((value) => value + 1);
           if (rating === 1) setAgain((value) => value + 1);
         }
-        if (rating === 1) setQueue((current) => (current ? [...current, item] : current));
+        if (!mountedRef.current || run !== loadRunRef.current) return;
+        if (rating === 1) {
+          setQueueState((current) =>
+            current && current.queue ? { ...current, queue: [...current.queue, item] } : current
+          );
+        }
         setIndex((value) => value + 1);
         setRevealed(false);
       } catch (error) {
+        if (!mountedRef.current || run !== loadRunRef.current) return;
         setSaveError(messageOf(error));
       } finally {
-        ratingInFlight.current = false;
-        setBusy(false);
+        if (run === loadRunRef.current) {
+          ratingInFlight.current = false;
+          if (mountedRef.current) setBusy(false);
+        }
       }
     },
     [queue, index, runde]
   );
 
   const restart = useCallback(() => {
+    if (revealTimerRef.current !== null) {
+      clearTimeout(revealTimerRef.current);
+      revealTimerRef.current = null;
+    }
+    ratingInFlight.current = false;
+    setBusy(false);
     setSaveError(null);
-    setQueue(null);
-    setQueueError(null);
     setIndex(0);
     setRevealed(false);
     // Zähler zurück: Sonst stand nach „Erneut prüfen“ ohne fällige Karten
     // wieder „Sitzung beendet“ mit den alten Zahlen — als täte der Knopf nichts.
     setRated(0);
     setAgain(0);
-    buildReviewQueue(direction, undefined, undefined, onlyVocabIds, stage)
-      .then((items) => {
-        const due = items.slice(0, 20);
-        setQueue(due);
-        setRunde(due.length);
-      })
-      .catch((e) => setQueueError(messageOf(e)));
-  }, [direction, onlyVocabIds, stage]);
+    setReloadKey((value) => value + 1);
+  }, []);
 
   if (queueError) {
     return (
@@ -1350,7 +1558,11 @@ function CardSession({
           onPress={() => {
             setRevealed(true);
             // Erst nach dem Layout der Bewertungsreihe scrollen.
-            setTimeout(() => onReveal?.(), 50);
+            if (revealTimerRef.current !== null) clearTimeout(revealTimerRef.current);
+            revealTimerRef.current = setTimeout(() => {
+              revealTimerRef.current = null;
+              onReveal?.();
+            }, 50);
           }}
           variant="primary"
         />

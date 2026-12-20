@@ -1,12 +1,14 @@
 import { Image } from 'expo-image';
 import * as SplashScreen from 'expo-splash-screen';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import Animated, { Easing, Keyframe } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 
 // Länge der Ausblend-Animation in Millisekunden.
 const DURATION = 750;
+// Sicherheitsreserve, falls die Keyframe-Callback nach Backgrounding nicht auslöst.
+const FALLBACK_DELAY = DURATION + 400;
 
 /**
  * Vollbild-Overlay beim Start, das den nativen Splash nahtlos weiterführt.
@@ -16,6 +18,23 @@ const DURATION = 750;
 export function AnimatedSplashOverlay() {
   const [animate, setAnimate] = useState(false);
   const [visible, setVisible] = useState(true);
+  const mountedRef = useRef(true);
+  const startedRef = useRef(false);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!animate || !visible) return;
+    const timer = setTimeout(() => {
+      setVisible(false);
+    }, FALLBACK_DELAY);
+    return () => clearTimeout(timer);
+  }, [animate, visible]);
 
   if (!visible) return null;
 
@@ -38,16 +57,15 @@ export function AnimatedSplashOverlay() {
     },
   });
 
-  const image = <Image style={styles.image} source={require('@/assets/images/splash-icon.png')} />;
+  const image = <Image style={styles.image} source={require('../../assets/images/splash-icon.png')} />;
 
   return animate ? (
     <Animated.View
-      entering={splashKeyframe.duration(DURATION).withCallback((finished) => {
+      entering={splashKeyframe.duration(DURATION).withCallback((_finished) => {
         'worklet';
-        // Läuft auf dem UI-Thread; den State (Overlay entfernen) setzt `scheduleOnRN` auf dem JS-Thread.
-        if (finished) {
-          scheduleOnRN(setVisible, false);
-        }
+        // Läuft auf dem UI-Thread; unabhängig von `finished` ausblenden,
+        // damit eine abgebrochene Animation die App nicht dauerhaft blockiert.
+        scheduleOnRN(setVisible, false);
       })}
       style={styles.splashOverlay}>
       {image}
@@ -55,9 +73,11 @@ export function AnimatedSplashOverlay() {
   ) : (
     <View
       onLayout={() => {
+        if (startedRef.current) return;
+        startedRef.current = true;
         // Erst nach dem ersten Layout den nativen Splash ausblenden, damit dazwischen kein leerer Frame aufblitzt.
         SplashScreen.hideAsync().finally(() => {
-          setAnimate(true);
+          if (mountedRef.current) setAnimate(true);
         });
       }}
       style={styles.splashOverlay}>

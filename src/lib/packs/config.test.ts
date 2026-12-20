@@ -8,7 +8,7 @@
  */
 import appJson from '../../../app.json';
 
-import { DEFAULT_PACK_REPO, loadPackConfig } from './config';
+import { DEFAULT_PACK_REPO, githubReleasesApiUrl, loadPackConfig } from './config';
 
 jest.mock('expo-constants', () => ({
   __esModule: true,
@@ -25,5 +25,13 @@ describe('loadPackConfig', () => {
     expect(repo).not.toBe(DEFAULT_PACK_REPO);
     expect(repo).toMatch(/^[\w.-]+\/[\w.-]+$/);
     expect(loadPackConfig(appJson.expo.extra)).toEqual({ repo, baseUrlOverride: null });
+  });
+});
+
+describe('githubReleasesApiUrl', () => {
+  it('bleibt fuer Seite 1 abwaertskompatibel und haengt ab Seite 2 &page=N an', () => {
+    expect(githubReleasesApiUrl('nutzer/packs')).toBe('https://api.github.com/repos/nutzer/packs/releases?per_page=100');
+    expect(githubReleasesApiUrl('nutzer/packs', 1)).toBe('https://api.github.com/repos/nutzer/packs/releases?per_page=100');
+    expect(githubReleasesApiUrl('nutzer/packs', 2)).toBe('https://api.github.com/repos/nutzer/packs/releases?per_page=100&page=2');
   });
 });

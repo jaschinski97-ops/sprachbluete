@@ -14,6 +14,9 @@ describe('Tageslimit', () => {
   it('liest die genannte Wartezeit', () => {
     expect(genannteWartezeitMs(GEMINI)).toBe(Math.round((19 * 3600 + 25 * 60 + 0.025055246) * 1000));
     expect(genannteWartezeitMs('"retryDelay": "3600s"')).toBe(3_600_000);
+    expect(genannteWartezeitMs('Please retry in 500ms.')).toBe(500);
+    expect(genannteWartezeitMs('Please retry in 500.4ms.')).toBe(500);
+    expect(genannteWartezeitMs('Please retry in 1m 500ms.')).toBe(60_500);
     expect(genannteWartezeitMs('kein Hinweis')).toBeNull();
   });
 

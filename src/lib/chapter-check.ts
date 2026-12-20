@@ -107,7 +107,7 @@ export function buildChapterCheck(
     .filter((task) => unique(task.answers).length >= 3)
     .slice(0, CHECK_SENTENCES)
     .map((task): CheckQuestion => {
-      const correct = task.meaning ?? task.answers[0];
+      const correct = (task.meaning ?? task.answers[0]).trim();
       const options = shuffled(unique(task.answers), random);
       return {
         id: `s:${task.id}`,

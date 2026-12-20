@@ -25,9 +25,13 @@ export function useLearnerLanguage(): {
 
   useEffect(() => {
     let cancelled = false;
-    loadProfile().then((loaded) => {
-      if (!cancelled) setProfile(loaded);
-    });
+    loadProfile()
+      .then((loaded) => {
+        if (!cancelled) setProfile(loaded);
+      })
+      .catch(() => {
+        // Profil-Ladefehler darf keinen Unhandled Rejection erzeugen; Vorgabe bleibt aktiv.
+      });
     return () => {
       cancelled = true;
     };

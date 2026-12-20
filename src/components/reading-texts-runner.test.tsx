@@ -38,12 +38,14 @@ const mockSzene: ConversationSituation = {
   modelUsed: 'test',
 };
 
+const mockSituations: ConversationSituation[] = [mockSzene, {
+  ...mockSzene, id: 'latin-scene', direction: 'th_to_de', title: 'Latin scene',
+  scriptTurns: mockSzene.scriptTurns.map((turn, i) => ({ ...turn, german: ['Hallo', 'Mein Name ist Alex', 'Ich mag Kaffee', 'Danke'][i], roman: 'legacy-roman-' + i })),
+}];
+let mockCurrentSituations: ConversationSituation[] = mockSituations;
 const mockKarten = () => VOCABULARY_TH.map((entry) => ({ vocabId: entry.id, state: 'review' }));
 jest.mock('@/lib/repository', () => ({
-  loadSituations: async () => [mockSzene, {
-    ...mockSzene, id: 'latin-scene', direction: 'th_to_de', title: 'Latin scene',
-    scriptTurns: mockSzene.scriptTurns.map((turn, i) => ({ ...turn, german: ['Hallo', 'Mein Name ist Alex', 'Ich mag Kaffee', 'Danke'][i], roman: 'legacy-roman-' + i })),
-  }],
+  loadSituations: async () => mockCurrentSituations,
   loadCardStatesForDirection: async () => mockKarten(),
 }));
 jest.mock('@/lib/audio', () => ({
@@ -142,6 +144,46 @@ describe('ReadingTextsRunner — der ganze Weg', () => {
     await press(d('common.next'));
     expect(textVon(renderer)).toContain(d('texts.questionSpeaker'));
     expect(textVon(renderer)).not.toContain('legacy-roman-');
+    await act(async () => renderer.unmount());
+  });
+
+  it('shows all 50 dialogs instead of cutting at 40 (S-10)', async () => {
+    mockCurrentSituations = Array.from({ length: 50 }, (_, i) => ({
+      ...mockSzene,
+      id: `szene-${i + 1}`,
+      title: `Dialog ${i + 1}`,
+    }));
+    try {
+      const renderer = await rendere(<ReadingTextsRunner direction="de_to_th" onExit={() => {}} />);
+      const text = textVon(renderer);
+      expect(text).toContain('Dialog 1');
+      expect(text).toContain('Dialog 45');
+      expect(text).toContain('Dialog 50');
+      await act(async () => renderer.unmount());
+    } finally {
+      mockCurrentSituations = mockSituations;
+    }
+  });
+
+  it('uses accentText for romanization on the correct revealed quiz option (S-11)', async () => {
+    const renderer = await rendere(<ReadingTextsRunner direction="de_to_th" onExit={() => {}} />);
+    const sceneButton = renderer.root.findAll((n) => n.props.accessibilityRole === 'button')
+      .find((n) => JSON.stringify(n.props.accessibilityLabel ?? '').includes('Leseszene'))!;
+    await act(async () => sceneButton.props.onPress());
+    const startQuestions = renderer.root.findAll((n) => n.props.accessibilityRole === 'button')
+      .find((n) => n.findAll((child) => child.props.children === d('texts.questionsTitle')).length > 0)!;
+    await act(async () => startQuestions.props.onPress());
+    const firstOption = renderer.root.findAll((n) => n.props.accessibilityRole === 'button' &&
+      n.props.disabled === false && n.props.onPress &&
+      n.findAll((child) => child.props.type === 'small').length > 0)[0];
+    await act(async () => firstOption.props.onPress());
+    const accentOption = renderer.root.findAll((n) => n.props.type === 'accent')[0];
+    expect(accentOption).toBeTruthy();
+    const romanTexts = accentOption.findAll((n) => n.props.type === 'small' && n.props.themeColor !== undefined);
+    expect(romanTexts.length).toBeGreaterThanOrEqual(1);
+    for (const node of romanTexts) {
+      expect(node.props.themeColor).toBe('accentText');
+    }
     await act(async () => renderer.unmount());
   });
 

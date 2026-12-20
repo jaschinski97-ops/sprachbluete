@@ -8,7 +8,7 @@ import { ToneContour } from './tone-contour';
 
 import { Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
-import { hasPronunciationClip, isLanguageAvailable, playPronunciationWithStatus } from '@/lib/audio';
+import { hasPronunciationClip, isLanguageAvailable, playPronunciationWithStatus, stopPronunciation } from '@/lib/audio';
 import { buildDrillSession, DrillSession, scoreAnswers } from '@/lib/drills/session';
 import { DRILL_META, DrillAnswer, DrillId, DrillQuestion, drillPracticesWords } from '@/lib/drills/types';
 import { DRILL_KEYS, DRILL_PROMPT_KEYS } from '@/lib/exercise-catalog';
@@ -56,53 +56,58 @@ export function DrillRunner({
     ? anchorOf(direction)
     : (uiLanguage as UiLanguage);
 
-  const [session, setSession] = useState<DrillSession | null>(null);
-  const [buildFailed, setBuildFailed] = useState<string | null>(null);
   const [round, setRound] = useState(0);
-  const [index, setIndex] = useState(0);
-  const [chosen, setChosen] = useState<number | null>(null);
-  const [answers, setAnswers] = useState<DrillAnswer[]>([]);
-  const [voiceMissing, setVoiceMissing] = useState(false);
-  const [heardId, setHeardId] = useState<string | null>(null);
   const [introduced, setIntroduced] = useState(false);
-  // Das gelöste Beispiel verbraucht die erste Frage einer Runde; Zähler und
-  // Gesamtzahl rechnen es heraus, damit „Aufgabe 1“ die erste eigene ist.
-  const [exampleOffset, setExampleOffset] = useState(0);
+  const roundKey = `${drill}:${language}:${direction ?? ''}:${anchor}:${uiLanguage}:${stage ?? ''}:${round}`;
+  const [loaded, setLoaded] = useState<{ key: string; session: DrillSession | null; error: string | null } | null>(null);
+  const [progress, setProgress] = useState<{
+    key: string;
+    index: number;
+    exampleOffset: number;
+    chosen: number | null;
+    answers: DrillAnswer[];
+    heardId: string | null;
+  }>({ key: roundKey, index: 0, exampleOffset: 0, chosen: null, answers: [], heardId: null });
+  const [voiceState, setVoiceState] = useState<{ language: LanguageCode; missing: boolean } | null>(null);
+  // Ref-Sperren verhindern doppeltes Antworten oder Überspringen vor dem nächsten Render.
+  const answeredKeyRef = useRef<string | null>(null);
+  const advancedKeyRef = useRef<string | null>(null);
+
+  const isCurrentLoad = loaded?.key === roundKey;
+  const session = isCurrentLoad ? loaded.session : null;
+  const buildFailed = isCurrentLoad ? loaded.error : null;
+  const activeProgress = progress.key === roundKey
+    ? progress
+    : { key: roundKey, index: 0, exampleOffset: 0, chosen: null, answers: [], heardId: null };
+  const { index, exampleOffset, chosen, answers, heardId } = activeProgress;
+  const voiceMissing = meta.skill === 'hoeren' && voiceState?.language === language ? voiceState.missing : false;
 
   useEffect(() => {
     let cancelled = false;
-    setSession(null);
-    setBuildFailed(null);
-    setIndex(0);
-    setExampleOffset(0);
-    setChosen(null);
-    setAnswers([]);
-    setHeardId(null);
+    answeredKeyRef.current = null;
+    advancedKeyRef.current = null;
     buildDrillSession({ drill, language, direction, anchor, uiLanguage, stage, size: drill === 'polite' ? 5 : undefined, ...(drill === 'tone' ? {
       isEligible: (entry: import('@/data/vocab-types').VocabEntry) => hasPronunciationClip({ text: entry.term, language: 'th', purpose: 'tone' }),
     } : {}) }).then((built) => {
-      if (!cancelled) setSession(built);
+      if (!cancelled) setLoaded({ key: roundKey, session: built, error: null });
     }).catch((e) => {
       // Wie im Fortschritts-Reiter: Ohne den Catch bliebe der Spinner für
       // immer stehen, wenn Zusammenstellen oder Speicher scheitern.
-      if (!cancelled) setBuildFailed(e instanceof Error ? e.message : String(e));
+      if (!cancelled) setLoaded({ key: roundKey, session: null, error: e instanceof Error ? e.message : String(e) });
     });
     return () => {
       cancelled = true;
     };
-  }, [drill, language, direction, anchor, uiLanguage, stage, round]);
+  }, [drill, language, direction, anchor, uiLanguage, stage, round, roundKey]);
 
   // Jede HOERuebung braucht eine Stimme - seit Phase 18 sind das drei statt
   // einer. Gewarnt wird ausschliesslich bei einem eindeutigen "nein"; siehe
   // isLanguageAvailable.
   useEffect(() => {
+    if (meta.skill !== 'hoeren') return;
     let cancelled = false;
-    if (meta.skill !== 'hoeren') {
-      setVoiceMissing(false);
-      return;
-    }
     isLanguageAvailable(language).then((available) => {
-      if (!cancelled) setVoiceMissing(available === false);
+      if (!cancelled) setVoiceState({ language, missing: available === false });
     });
     return () => {
       cancelled = true;
@@ -111,12 +116,31 @@ export function DrillRunner({
 
   const question = session?.questions[index] ?? null;
 
+  const setHeardForRound = useCallback(
+    (id: string) => {
+      setProgress((prev) => {
+        const cur = prev.key === roundKey
+          ? prev
+          : { key: roundKey, index: 0, exampleOffset: 0, chosen: null, answers: [], heardId: null };
+        return { ...cur, heardId: id };
+      });
+    },
+    [roundKey]
+  );
+
   const answer = useCallback(
     async (optionIndex: number) => {
       if (!question || chosen !== null || (drill === 'tone' && heardId !== question.id)) return;
+      const questionKey = `${roundKey}:${question.id}`;
+      if (answeredKeyRef.current === questionKey) return;
+      answeredKeyRef.current = questionKey;
       const correct = optionIndex === question.correctIndex;
-      setChosen(optionIndex);
-      setAnswers((previous) => [...previous, { question, chosenIndex: optionIndex, correct }]);
+      setProgress((prev) => {
+        const cur = prev.key === roundKey
+          ? prev
+          : { key: roundKey, index: 0, exampleOffset: 0, chosen: null, answers: [], heardId: null };
+        return { ...cur, chosen: optionIndex, answers: [...cur.answers, { question, chosenIndex: optionIndex, correct }] };
+      });
       await recordDrill(correct, Date.now(), undefined, drill, direction).catch(() => {
         // Ein fehlgeschlagener Protokolleintrag darf die Uebung nicht stoppen.
       });
@@ -126,14 +150,21 @@ export function DrillRunner({
         await recordWordPractice(question.vocabId, correct).catch(() => {});
       }
     },
-    [question, chosen, drill, heardId, direction]
+    [question, chosen, drill, heardId, direction, roundKey]
   );
 
   const next = useCallback(() => {
-    setChosen(null);
-    setHeardId(null);
-    setIndex((value) => value + 1);
-  }, []);
+    if (!question) return;
+    const questionKey = `${roundKey}:${question.id}`;
+    if (advancedKeyRef.current === questionKey) return;
+    advancedKeyRef.current = questionKey;
+    setProgress((prev) => {
+      const cur = prev.key === roundKey
+        ? prev
+        : { key: roundKey, index: 0, exampleOffset: 0, chosen: null, answers: [], heardId: null };
+      return { ...cur, chosen: null, heardId: null, index: cur.index + 1 };
+    });
+  }, [question, roundKey]);
 
   if (buildFailed) {
     return (
@@ -211,7 +242,7 @@ export function DrillRunner({
     zaehlerwort: 'grammar.counterBetween', konsonantenklasse: 'grammar.classIntro',
   };
   const intro = grammarIntro[drill];
-  if (intro && !introduced) return <ThemedView type="backgroundElement" style={styles.card}>
+  if (intro && !introduced && session.questions.length > 1) return <ThemedView type="backgroundElement" style={styles.card}>
     <ThemedText type="smallBold">{t(DRILL_KEYS[drill])}</ThemedText>
     <ThemedText>{t(intro)}</ThemedText>
     <ThemedText type="small">{t('learning.example')}</ThemedText>
@@ -219,7 +250,18 @@ export function DrillRunner({
     {question.visibleHint ? <ThemedText type="small">{question.visibleHint}</ThemedText> : null}
     <ThemedText type="subtitle">{question.solution}</ThemedText>
     {question.solutionRoman ? <ThemedText type="small">{question.solutionRoman}</ThemedText> : null}
-    <ThemedButton label={t('common.next')} onPress={() => { setIntroduced(true); setExampleOffset(1); next(); }} />
+    <ThemedButton label={t('common.next')} onPress={() => {
+      const questionKey = `${roundKey}:${question.id}`;
+      if (advancedKeyRef.current === questionKey) return;
+      advancedKeyRef.current = questionKey;
+      setIntroduced(true);
+      setProgress((prev) => {
+        const cur = prev.key === roundKey
+          ? prev
+          : { key: roundKey, index: 0, exampleOffset: 0, chosen: null, answers: [], heardId: null };
+        return { ...cur, exampleOffset: 1, chosen: null, heardId: null, index: cur.index + 1 };
+      });
+    }} />
     <ThemedButton label={t('common.back')} onPress={onExit} />
   </ThemedView>;
 
@@ -248,7 +290,7 @@ export function DrillRunner({
             key={question.id}
             question={question}
             voiceMissing={voiceMissing}
-            onPlayed={setHeardId}
+            onPlayed={setHeardForRound}
           />
         ) : null}
 
@@ -381,26 +423,39 @@ function PlayBlock({
   onPlayed: (id: string) => void;
 }) {
   const speak = question.speak!;
+  const { text: speakText, language: speakLanguage } = speak;
   const { t } = useLocale();
-  const [hasClip, setHasClip] = useState(false);
   const [label, setLabel] = useState('');
   const purpose = question.drill === 'tone' ? 'tone' as const : 'general' as const;
+  const clipKey = `${speakText}\0${speakLanguage}\0${purpose}`;
+  const [clipState, setClipState] = useState<{ key: string; hasClip: boolean } | null>(null);
+  const hasClip = clipState?.key === clipKey ? clipState.hasClip : false;
+  const activeRef = useRef(true);
+  useEffect(() => {
+    activeRef.current = true;
+    return () => {
+      activeRef.current = false;
+      void stopPronunciation();
+    };
+  }, []);
   useEffect(() => {
     let active = true;
-    setHasClip(false);
-    hasPronunciationClip({ ...speak, purpose }).then((found) => { if (active) setHasClip(found); });
+    hasPronunciationClip({ text: speakText, language: speakLanguage, purpose }).then((found) => {
+      if (active) setClipState({ key: clipKey, hasClip: found });
+    });
     return () => { active = false; };
-  }, [speak.text, speak.language, purpose]);
+  }, [speakText, speakLanguage, purpose, clipKey]);
   const spokenFor = useRef<string | null>(null);
 
   const play = useCallback(() => {
-    playPronunciationWithStatus({ text: speak.text, language: speak.language, purpose }).then(result => {
+    playPronunciationWithStatus({ text: speakText, language: speakLanguage, purpose }).then(result => {
+      if (!activeRef.current) return;
       setLabel(result.label);
       if (result.kind !== 'unavailable') onPlayed(question.id);
     }).catch(() => {
       // Eine stumme Ausgabe darf die Uebung nicht abbrechen.
     });
-  }, [speak.text, speak.language, purpose, question.id, onPlayed]);
+  }, [speakText, speakLanguage, purpose, question.id, onPlayed]);
 
   useEffect(() => {
     if (spokenFor.current === question.id) return;

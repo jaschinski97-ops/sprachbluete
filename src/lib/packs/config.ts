@@ -107,7 +107,10 @@ export function packIndexUrl(config: PackConfig, language: PackLanguage): string
   return `${stripTrailingSlash(config.baseUrlOverride)}/${language}/index.json`;
 }
 
+export const GITHUB_RELEASES_PER_PAGE = 100;
+
 /** GitHub-API: Release-Liste fuer die Versionssuche (nur ohne Override). */
-export function githubReleasesApiUrl(repo: string): string {
-  return `https://api.github.com/repos/${repo}/releases?per_page=100`;
+export function githubReleasesApiUrl(repo: string, page = 1): string {
+  const base = `https://api.github.com/repos/${repo}/releases?per_page=${GITHUB_RELEASES_PER_PAGE}`;
+  return page <= 1 ? base : `${base}&page=${page}`;
 }

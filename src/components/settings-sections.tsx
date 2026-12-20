@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, Platform, Pressable, StyleSheet, View } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
@@ -241,67 +241,96 @@ export function BackupSection() {
   const { t, uiLanguage } = useLocale();
   const localeTag = localeTagFor(uiLanguage);
   const [busy, setBusy] = useState<null | 'export' | 'import' | 'save' | string>(null);
+  const busyRef = useRef(false);
+  const mountedRef = useRef(true);
   const [status, setStatus] = useState<StatusMessage | null>(null);
   const [backups, setBackups] = useState<LocalBackup[] | null>(null);
 
-  const refresh = useCallback(async () => {
-    setBackups(await listLocalBackups().catch(() => []));
+  useEffect(() => {
+    mountedRef.current = true;
+    let cancelled = false;
+    listLocalBackups()
+      .catch(() => [] as LocalBackup[])
+      .then((items) => {
+        if (!cancelled) setBackups(items);
+      });
+    return () => {
+      cancelled = true;
+      mountedRef.current = false;
+    };
   }, []);
 
-  useEffect(() => {
-    void refresh();
-  }, [refresh]);
+  const refresh = useCallback(async () => {
+    const items = await listLocalBackups().catch(() => [] as LocalBackup[]);
+    if (mountedRef.current) setBackups(items);
+  }, []);
 
   const onSaveNow = useCallback(async () => {
-    if (busy) return;
+    if (busyRef.current) return;
+    busyRef.current = true;
     setBusy('save');
     setStatus(null);
     try {
       const result = await writeLocalBackup();
-      setStatus({ kind: 'success', text: t(result === 'written' ? 'backup.autoSaved' : 'backup.autoEmpty') });
+      if (!mountedRef.current) return;
+      if (result === 'written') {
+        setStatus({ kind: 'success', text: t('backup.autoSaved') });
+      } else if (result === 'skipped') {
+        setStatus({ kind: 'error', text: t('settings.warningTitle') });
+      } else {
+        setStatus({ kind: 'success', text: t('backup.autoEmpty') });
+      }
       await refresh();
     } catch (error) {
-      setStatus({ kind: 'error', text: messageOf(error, t) });
+      if (mountedRef.current) setStatus({ kind: 'error', text: messageOf(error, t) });
     } finally {
-      setBusy(null);
+      busyRef.current = false;
+      if (mountedRef.current) setBusy(null);
     }
-  }, [busy, refresh, t]);
+  }, [refresh, t]);
 
   const onRestoreLocal = useCallback(async (backup: LocalBackup) => {
-    if (busy) return;
-    if (!(await confirmReplace(t))) return;
-    setBusy(backup.name);
-    setStatus(null);
+    if (busyRef.current) return;
+    busyRef.current = true;
     try {
+      if (!(await confirmReplace(t))) return;
+      if (!mountedRef.current) return;
+      setBusy(backup.name);
+      setStatus(null);
       const summary = await restoreLocalBackup(backup.name);
+      if (!mountedRef.current) return;
       setStatus({
         kind: 'success',
         text: `${formatSummary(summary, t, localeTag)} ${t('backup.autoUndoHint')}`,
       });
       await refresh();
     } catch (error) {
-      setStatus({ kind: 'error', text: messageOf(error, t) });
+      if (mountedRef.current) setStatus({ kind: 'error', text: messageOf(error, t) });
     } finally {
-      setBusy(null);
+      busyRef.current = false;
+      if (mountedRef.current) setBusy(null);
     }
-  }, [busy, localeTag, refresh, t]);
+  }, [localeTag, refresh, t]);
 
   const onExport = useCallback(async () => {
-    if (busy) return;
+    if (busyRef.current) return;
+    busyRef.current = true;
     setBusy('export');
     setStatus(null);
     try {
       const fileName = await exportBackup();
-      setStatus({ kind: 'success', text: t('backup.created', { fileName }) });
+      if (mountedRef.current) setStatus({ kind: 'success', text: t('backup.created', { fileName }) });
     } catch (error) {
-      setStatus({ kind: 'error', text: messageOf(error, t) });
+      if (mountedRef.current) setStatus({ kind: 'error', text: messageOf(error, t) });
     } finally {
-      setBusy(null);
+      busyRef.current = false;
+      if (mountedRef.current) setBusy(null);
     }
-  }, [busy, t]);
+  }, [t]);
 
   const onImport = useCallback(async () => {
-    if (busy) return;
+    if (busyRef.current) return;
+    busyRef.current = true;
     setBusy('import');
     setStatus(null);
     try {
@@ -310,16 +339,19 @@ export function BackupSection() {
       if (!asset) return;
       if (!(await confirmReplace(t))) return;
       const summary = await restoreBackup(asset);
-      setStatus({
-        kind: 'success',
-        text: formatSummary(summary, t, localeTag),
-      });
+      if (mountedRef.current) {
+        setStatus({
+          kind: 'success',
+          text: formatSummary(summary, t, localeTag),
+        });
+      }
     } catch (error) {
-      setStatus({ kind: 'error', text: messageOf(error, t) });
+      if (mountedRef.current) setStatus({ kind: 'error', text: messageOf(error, t) });
     } finally {
-      setBusy(null);
+      busyRef.current = false;
+      if (mountedRef.current) setBusy(null);
     }
-  }, [busy, localeTag, t]);
+  }, [localeTag, t]);
 
   const newest = backups?.find((backup) => backup.day !== null) ?? null;
 

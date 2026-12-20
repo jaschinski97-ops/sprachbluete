@@ -24,15 +24,10 @@ import { BlobStore, BlobStoreConfig } from './types';
 const STORE_NAME = 'blobs';
 const DB_VERSION = 1;
 
-function promisify<T>(request: IDBRequest<T>): Promise<T> {
-  return new Promise((resolve, reject) => {
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error ?? new Error('IndexedDB-Fehler'));
-  });
-}
-
 class IndexedDbBlobStore implements BlobStore {
   private db: IDBDatabase | null = null;
+  private openPromise: Promise<IDBDatabase> | null = null;
+  private initialized = false;
   private readonly dbName: string;
 
   constructor(private readonly config: BlobStoreConfig) {
@@ -41,15 +36,16 @@ class IndexedDbBlobStore implements BlobStore {
     this.dbName = `thai-lernbegleiter-${config.name}`;
   }
 
-  async init(): Promise<void> {
-    if (this.db) return;
+  private async ensureDb(): Promise<IDBDatabase> {
+    if (this.db) return this.db;
+    if (this.openPromise) return this.openPromise;
     if (typeof indexedDB === 'undefined') {
       // Kein IndexedDB (etwa in einer Testumgebung): der Aufrufer fällt auf
       // den Speicher im Arbeitsspeicher zurück.
       throw new Error('IndexedDB steht in dieser Umgebung nicht zur Verfügung.');
     }
 
-    this.db = await new Promise<IDBDatabase>((resolve, reject) => {
+    const opening = new Promise<IDBDatabase>((resolve, reject) => {
       const request = indexedDB.open(this.dbName, DB_VERSION);
       request.onupgradeneeded = () => {
         const db = request.result;
@@ -57,39 +53,78 @@ class IndexedDbBlobStore implements BlobStore {
           db.createObjectStore(STORE_NAME);
         }
       };
-      request.onsuccess = () => resolve(request.result);
+      request.onsuccess = () => {
+        const db = request.result;
+        db.onversionchange = () => {
+          db.close();
+          if (this.db === db) this.db = null;
+        };
+        resolve(db);
+      };
       request.onerror = () => reject(request.error ?? new Error('IndexedDB-Fehler'));
     });
+    this.openPromise = opening;
+    try {
+      this.db = await opening;
+      return this.db;
+    } finally {
+      if (this.openPromise === opening) this.openPromise = null;
+    }
   }
 
-  private transaction(mode: IDBTransactionMode): IDBObjectStore {
-    if (!this.db) {
+  async init(): Promise<void> {
+    await this.ensureDb();
+    this.initialized = true;
+  }
+
+  private async run<T>(mode: IDBTransactionMode, action: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+    if (!this.initialized) {
       throw new Error('BlobStore.init() muss vor dem ersten Zugriff aufgerufen werden.');
     }
-    return this.db.transaction(STORE_NAME, mode).objectStore(STORE_NAME);
+    const db = await this.ensureDb();
+    const transaction = db.transaction(STORE_NAME, mode);
+    let requestError: DOMException | Error | null = null;
+    const done = new Promise<void>((resolve, reject) => {
+      transaction.oncomplete = () => resolve();
+      transaction.onabort = () => reject(transaction.error ?? requestError ?? new Error('IndexedDB-Transaktion abgebrochen'));
+      transaction.onerror = () => reject(transaction.error ?? requestError ?? new Error('IndexedDB-Fehler'));
+    });
+    let request: IDBRequest<T>;
+    try {
+      request = action(transaction.objectStore(STORE_NAME));
+      request.onerror = () => {
+        requestError = request.error;
+      };
+    } catch (error) {
+      transaction.abort();
+      await done.catch(() => {});
+      throw error;
+    }
+    await done;
+    return request.result;
   }
 
   async has(key: string): Promise<boolean> {
-    const count = await promisify(this.transaction('readonly').count(key));
+    const count = await this.run('readonly', (store) => store.count(key));
     return count > 0;
   }
 
   async put(key: string, base64: string): Promise<void> {
-    await promisify(this.transaction('readwrite').put(base64, key));
+    await this.run('readwrite', (store) => store.put(base64, key));
   }
 
   async uri(key: string): Promise<string | null> {
-    const base64 = await promisify<string | undefined>(this.transaction('readonly').get(key));
+    const base64 = await this.run<string | undefined>('readonly', (store) => store.get(key));
     if (typeof base64 !== 'string') return null;
     return `data:${this.config.mimeOf(key)};base64,${base64}`;
   }
 
   async remove(key: string): Promise<void> {
-    await promisify(this.transaction('readwrite').delete(key));
+    await this.run('readwrite', (store) => store.delete(key));
   }
 
   async clear(): Promise<void> {
-    await promisify(this.transaction('readwrite').clear());
+    await this.run('readwrite', (store) => store.clear());
   }
 }
 

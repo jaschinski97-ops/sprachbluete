@@ -245,3 +245,53 @@ test('Chinese words need characters, pinyin with tone marks and a known measure 
   // Leerzeichen machen in eigener Schrift kein neues Wort.
   expect(vocabSchluessel('你 好', 'zh')).toBe(vocabSchluessel('你好', 'zh'));
 });
+
+test('D-11: language extras reject null, arrays, and primitives without throwing', () => {
+  const deBase = neuesWort({
+    id: 'de-test', language: 'de', term: 'Haus', german: 'Haus', romanization: 'haʊ̯s',
+    exampleTerm: 'Das Haus ist groß.', exampleRoman: 'das haus ist groːs', exampleGerman: 'Das Haus ist groß.',
+    exampleTranslations: undefined,
+  });
+  const esBase = neuesWort({
+    id: 'es-test', language: 'es', term: 'casa', german: 'Haus', romanization: 'ˈka.sa',
+    syllables: [{ roman: 'ka', stressed: true }, { roman: 'sa', stressed: false }] as unknown as VocabEntry['syllables'],
+    exampleTerm: 'La casa es grande.', exampleRoman: 'la ˈka.sa es ˈɡɾan.de', exampleGerman: 'Das Haus ist groß.',
+    exampleTranslations: undefined,
+  });
+  const enBase = neuesWort({
+    id: 'en-test', language: 'en', term: 'run', partOfSpeech: 'verb',
+    exampleTranslations: undefined,
+  });
+
+  for (const invalid of [null, [], 'x', 42]) {
+    expect(isValidVocabEntry({ ...deBase, germanNoun: invalid })).toBe(false);
+    expect(isValidVocabEntry({ ...deBase, partOfSpeech: 'verb', germanVerb: invalid })).toBe(false);
+    expect(isValidVocabEntry({ ...esBase, spanishNoun: invalid })).toBe(false);
+    expect(isValidVocabEntry({ ...esBase, partOfSpeech: 'verb', spanishVerb: invalid })).toBe(false);
+    expect(isValidVocabEntry({ ...enBase, englishVerb: invalid })).toBe(false);
+  }
+
+  expect(isValidVocabEntry({ ...deBase, germanNoun: { article: 'das', plural: 'Häuser' } })).toBe(true);
+  expect(isValidVocabEntry({ ...deBase, partOfSpeech: 'verb', germanVerb: {} })).toBe(true);
+  expect(isValidVocabEntry({ ...esBase, spanishNoun: {} })).toBe(true);
+  expect(isValidVocabEntry({ ...esBase, partOfSpeech: 'verb', spanishVerb: { conjugation: 'ar', irregular: false } })).toBe(true);
+  expect(isValidVocabEntry({ ...enBase, englishVerb: {} })).toBe(true);
+});
+
+test('D-12: example sentences must be either completely absent or have all three non-empty fields', () => {
+  const basis = neuesWort({
+    id: 'en-beispiel',
+    generatedAt: NEUES_WORTFORMAT_AB - 1,
+    exampleTerm: undefined,
+    exampleRoman: undefined,
+    exampleGerman: undefined,
+    exampleTranslations: undefined,
+  });
+  expect(isValidVocabEntry(basis)).toBe(true);
+  expect(isValidVocabEntry({ ...basis, exampleTerm: 'One.', exampleRoman: 'wan', exampleGerman: 'Eins.' })).toBe(true);
+  expect(isValidVocabEntry({ ...basis, exampleTerm: 'One.' })).toBe(false);
+  expect(isValidVocabEntry({ ...basis, exampleTerm: 'One.', exampleRoman: 'wan' })).toBe(false);
+  expect(isValidVocabEntry({ ...basis, exampleTerm: 'One.', exampleGerman: 'Eins.' })).toBe(false);
+  expect(isValidVocabEntry({ ...basis, exampleRoman: 'wan', exampleGerman: 'Eins.' })).toBe(false);
+  expect(isValidVocabEntry({ ...basis, exampleTerm: 'One.', exampleRoman: '  ', exampleGerman: 'Eins.' })).toBe(false);
+});

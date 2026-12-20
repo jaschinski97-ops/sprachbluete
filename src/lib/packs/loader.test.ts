@@ -114,4 +114,39 @@ describe('resolution order pack -> bundled', () => {
     invalidatePackCache();
     expect(await resolveClipUri({ text: 'สวัสดี', language: 'th' })).toBe('file:///embedded/1');
   });
+
+  test('P-9: invalidatePackCache während laufendem loadPackIndex verhindert veralteten Cache-Eintrag', async () => {
+    const pack = await installThPack();
+    // Veralteten Snapshot erzwingen: erster Lesevorgang pausiert mitten in readTextFile.
+    new mock.Directory(pack.uri).delete();
+    await activatePack('th', 1).catch(() => {});
+    invalidatePackCache('th');
+
+    const origText = mock.File.prototype.text;
+    let releaseRead!: () => void;
+    let readStarted!: () => void;
+    const started = new Promise<void>((resolve) => { readStarted = resolve; });
+    const gate = new Promise<void>((resolve) => { releaseRead = resolve; });
+    const spy = jest.spyOn(mock.File.prototype, 'text').mockImplementationOnce(async function (this: { uri: string }) {
+      readStarted();
+      await gate;
+      return origText.call(this);
+    });
+
+    try {
+      const staleLookup = packAudioUri('th', TH_CLIP);
+      await started;
+      // Während staleLookup wartet, wird das Paket neu installiert und der Cache verworfen.
+      seedThPack();
+      await activatePack('th', 1);
+      invalidatePackCache('th');
+      releaseRead();
+
+      expect(await staleLookup).toBeNull();
+      // Der nächste Aufruf darf keinen gecachten null-Wert sehen.
+      expect(await packAudioUri('th', TH_CLIP)).toBe(`${pack.uri}/audio/aabbcc.mp3`);
+    } finally {
+      spy.mockRestore();
+    }
+  });
 });

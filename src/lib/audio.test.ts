@@ -1,11 +1,16 @@
+import * as Speech from 'expo-speech';
+
 import {
   isLanguageAvailable,
   STIMMEN_ZEITLIMIT_MS,
   playPronunciation,
   PronunciationBackend,
   registerAudioAssetResolver,
+  registerExternalPlaybackStopper,
   registerPronunciationClipLookup,
   setPronunciationBackend,
+  sprichBisEnde,
+  stopBuiltInPlayback,
   stopPronunciation,
 } from './audio';
 import { createAudioPlayer } from 'expo-audio';
@@ -316,5 +321,141 @@ describe('defaultBackend.playAsset - Lebenszyklus', () => {
     emit({ didJustFinish: true, error: null });
 
     expect(player.remove).toHaveBeenCalled();
+  });
+});
+
+describe('I-3 / I-8: Stop-Hooks und sprichBisEnde', () => {
+  afterEach(() => {
+    jest.useRealTimers();
+    setPronunciationBackend(null);
+  });
+
+  it('ruft externe Stop-Hooks bei play/stop, aber nicht bei leerem Text oder stopBuiltInPlayback', async () => {
+    const { backend } = recordingBackend();
+    setPronunciationBackend(backend);
+    const hook = jest.fn();
+    const unregister = registerExternalPlaybackStopper(hook);
+    try {
+      await playPronunciation({ text: '   ', language: 'de' });
+      expect(hook).not.toHaveBeenCalled();
+
+      await stopBuiltInPlayback();
+      expect(hook).not.toHaveBeenCalled();
+
+      await playPronunciation({ text: 'Hallo', language: 'de' });
+      expect(hook).toHaveBeenCalledTimes(1);
+
+      await stopPronunciation();
+      expect(hook).toHaveBeenCalledTimes(2);
+
+      unregister();
+      await stopPronunciation();
+      expect(hook).toHaveBeenCalledTimes(2);
+    } finally {
+      unregister();
+    }
+  });
+
+  it('sprichBisEnde raeumt seinen Timer bei onDone und laesst sich per stopPronunciation ohne Deadlock abbrechen', async () => {
+    jest.useFakeTimers();
+    const speakSpy = jest.spyOn(Speech, 'speak');
+    const stopSpy = jest.spyOn(Speech, 'stop').mockResolvedValue(undefined);
+    const { backend, calls } = recordingBackend();
+    setPronunciationBackend(backend);
+
+    try {
+      let onDoneCallback: (() => void) | undefined;
+      let markSpeakStarted: (() => void) | null = null;
+      speakSpy.mockImplementation((_text, options) => {
+        onDoneCallback = options?.onDone;
+        markSpeakStarted?.();
+      });
+
+      const firstStarted = new Promise<void>((resolve) => {
+        markSpeakStarted = resolve;
+      });
+      const first = sprichBisEnde('สวัสดี', 'th');
+      await firstStarted;
+      expect(jest.getTimerCount()).toBe(1);
+      onDoneCallback?.();
+      await first;
+      expect(jest.getTimerCount()).toBe(0);
+
+      // Zweiter Lauf wird per stopPronunciation abgebrochen, ohne auf den 20-s-Timer zu warten.
+      const secondStarted = new Promise<void>((resolve) => {
+        markSpeakStarted = resolve;
+      });
+      const second = sprichBisEnde('Hallo Welt', 'de');
+      await secondStarted;
+      expect(jest.getTimerCount()).toBe(1);
+      await stopPronunciation();
+      await second;
+      expect(jest.getTimerCount()).toBe(0);
+      expect(calls.filter((c) => c.kind === 'stop').length).toBeGreaterThanOrEqual(2);
+    } finally {
+      speakSpy.mockRestore();
+      stopSpy.mockRestore();
+    }
+  });
+
+  it('sprichBisEnde startet nicht mehr, wenn stopPronunciation vor dem Queue-Eintritt kam', async () => {
+    const speakSpy = jest.spyOn(Speech, 'speak').mockImplementation(() => {});
+    try {
+      let releaseResolver!: (uri: string | null) => void;
+      let markResolverStarted!: () => void;
+      const resolverStarted = new Promise<void>((resolve) => {
+        markResolverStarted = resolve;
+      });
+      registerAudioAssetResolver(
+        () =>
+          new Promise((resolve) => {
+            releaseResolver = resolve;
+            markResolverStarted();
+          })
+      );
+      const play = playPronunciation({ text: 'one', language: 'en', audioAssetId: 'a1' });
+      await resolverStarted;
+      const speech = sprichBisEnde('two', 'en');
+      const stop = stopPronunciation();
+      releaseResolver(null);
+      await Promise.all([play, speech, stop]);
+      // Nur `playPronunciation` darf gesprochen haben (nicht das stornierte `sprichBisEnde`).
+      expect(speakSpy).toHaveBeenCalledTimes(1);
+      expect(speakSpy.mock.calls[0][0]).toBe('one');
+    } finally {
+      registerAudioAssetResolver(() => null);
+      speakSpy.mockRestore();
+    }
+  });
+
+  it('sprichBisEnde spricht auch mit defaultBackend (backend.stop erhoeht speechEpoch nicht selbst)', async () => {
+    jest.useFakeTimers();
+    setPronunciationBackend(null);
+    const speakSpy = jest.spyOn(Speech, 'speak');
+    const stopSpy = jest.spyOn(Speech, 'stop').mockResolvedValue(undefined);
+
+    try {
+      let onDoneCallback: (() => void) | undefined;
+      let markSpeakStarted!: () => void;
+      const speakStarted = new Promise<void>((resolve) => {
+        markSpeakStarted = resolve;
+      });
+      speakSpy.mockImplementation((_text, options) => {
+        onDoneCallback = options?.onDone;
+        markSpeakStarted();
+      });
+
+      const run = sprichBisEnde('สวัสดีครับ', 'th');
+      await speakStarted;
+      expect(speakSpy).toHaveBeenCalledTimes(1);
+      expect(speakSpy.mock.calls[0][0]).toBe('สวัสดีครับ');
+      expect(jest.getTimerCount()).toBe(1);
+      onDoneCallback?.();
+      await run;
+      expect(jest.getTimerCount()).toBe(0);
+    } finally {
+      speakSpy.mockRestore();
+      stopSpy.mockRestore();
+    }
   });
 });

@@ -66,6 +66,28 @@ describe('manifestProblem', () => {
     }))).toMatch('nicht aufsteigend sortiert');
   });
 
+  test.each([
+    '',
+    '/audio/aa.mp3',
+    'audio/aa.mp3/',
+    'audio//aa.mp3',
+    'audio\\aa.mp3',
+    '.',
+    './audio/aa.mp3',
+    'audio/./aa.mp3',
+    'audio/.',
+    '..',
+    '../escape.mp3',
+    'audio/../escape.mp3',
+    'audio/..',
+    'audio/a..b.mp3',
+  ])('P-13: rejects unsafe path %j', (badPath) => {
+    expect(manifestProblem(validManifest({
+      files: [{ path: badPath, sha256: 'b'.repeat(64), bytes: 10 }],
+      totals: { audio: 1, images: 0, bytes: 10 },
+    }))).toMatch('Unzulaessiger Dateipfad');
+  });
+
   test('rejects totals.bytes that do not match the file sum', () => {
     expect(manifestProblem(validManifest({ totals: { audio: 1, images: 1, bytes: 99 } })))
       .toMatch('passt nicht zur Summe');

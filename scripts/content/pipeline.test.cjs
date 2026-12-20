@@ -563,3 +563,163 @@ test('katalogText schreibt einen Eintrag je Zeile und bleibt dasselbe JSON', () 
     '',
   ].join('\n'));
 });
+
+test('D-9: failed recovery on external catalog edit keeps Studio reachable and reports recoveryError', async (t) => {
+  const { root, pipeline } = await setup(t);
+  const delivery = new AutomaticDelivery(pipeline);
+  const { token } = await delivery.begin();
+  await delivery.accept(token, { kind: 'situations', document: situation });
+  await pipeline.writeCatalog({ version: 2, entries: [], deleted: { extern: 1 } });
+
+  const server = createStudio(root);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const url = `http://127.0.0.1:${server.address().port}`;
+  const stateRes = await fetch(url + '/state');
+  assert.equal(stateRes.status, 200);
+  const state = await stateRes.json();
+  assert.match(state.recoveryError, /extern geändert/);
+  assert.equal((await fetch(url + '/vocabulary')).status, 200);
+
+  const startRes = await fetch(url + '/delivery/start', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: 'http://localhost:8081' },
+    body: '{}',
+  });
+  assert.equal(startRes.status, 400);
+  assert.match((await startRes.json()).error, /extern geändert/);
+  assert.equal((await new AutomaticDelivery(pipeline).readCheckpoint()).entries.length, 1);
+});
+
+test('D-9: corrupt legacy checkpoint is quarantined, Studio stays reachable, and a new run can start', async (t) => {
+  const { root, pipeline } = await setup(t);
+  await fs.mkdir(pipeline.work, { recursive: true });
+  const legacyFile = path.join(pipeline.work, 'automatic-delivery.json');
+  await fs.writeFile(legacyFile, '{kaputtes json');
+
+  const server = createStudio(root);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const url = `http://127.0.0.1:${server.address().port}`;
+  const stateRes = await fetch(url + '/state');
+  assert.equal(stateRes.status, 200);
+  const state = await stateRes.json();
+  assert.match(state.recoveryError, /gesichert/);
+
+  const files = await fs.readdir(pipeline.work);
+  assert.ok(!files.includes('automatic-delivery.json'));
+  const backupName = files.find((name) => name.startsWith('automatic-delivery.json.corrupt-'));
+  assert.ok(backupName, 'defekte Datei muss als Quarantäne-Kopie erhalten bleiben');
+  assert.equal(await fs.readFile(path.join(pipeline.work, backupName), 'utf8'), '{kaputtes json');
+
+  const startRes = await fetch(url + '/delivery/start', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: 'http://localhost:8081' },
+    body: '{}',
+  });
+  assert.equal(startRes.status, 200);
+  const started = await startRes.json();
+  assert.ok(started.token);
+  const afterState = await (await fetch(url + '/state')).json();
+  assert.equal(afterState.recoveryError, undefined);
+});
+
+test('D-9: recovery failure inside finish resets active state and records recoveryError', async (t) => {
+  const { pipeline } = await setup(t);
+  const delivery = new AutomaticDelivery(pipeline);
+  const { token } = await delivery.begin();
+  await delivery.accept(token, { kind: 'situations', document: situation });
+
+  const restarted = new AutomaticDelivery(pipeline);
+  pipeline.writeCatalog = async () => { throw Error('Schreibfehler simuliert'); };
+  await assert.rejects(restarted.recover(), /Schreibfehler simuliert/);
+  assert.equal(restarted.active, null);
+  assert.match(restarted.recoveryError, /Schreibfehler simuliert/);
+});
+
+test('D-15: live delivery passes in-run situations to tone check and cleans up orphan asset on budget overflow', async (t) => {
+  const { pipeline } = await setup(t);
+  const word = VOCABULARY.find((item) => item.isConcrete);
+  const bytes = await fs.readFile(path.join(__dirname, '../../assets/images/icon.png'));
+  const delivery = new AutomaticDelivery(pipeline);
+  const { token } = await delivery.begin();
+  await delivery.accept(token, { kind: 'situations', document: situation });
+
+  let capturedSituationen = null;
+  const originalCheck = pipeline.checkEntry.bind(pipeline);
+  pipeline.checkEntry = (entry, file, toneWortschatz, toneSituationen) => {
+    capturedSituationen = toneSituationen;
+    return originalCheck(entry, file, toneWortschatz, toneSituationen);
+  };
+  await delivery.accept(token, audio(wav(), word));
+  assert.ok(capturedSituationen?.some((item) => item.id === situation.id), 'neu gelieferter Dialog muss in toneSituationen enthalten sein');
+
+  pipeline.checkEntry = originalCheck;
+  delivery.active.budgetBytes = BUDGET;
+  const imagePayload = {
+    kind: 'images',
+    document: { id: word.id, vocabId: word.id, format: 'png', byteSize: bytes.length, blobKey: word.id + '.png', prompt: 'TEST no text', model: 'TEST', generatedAt: 1 },
+    base64: bytes.toString('base64'),
+  };
+  await assert.rejects(
+    delivery.accept(token, imagePayload),
+    (error) => /Budget|budget/.test(error.message) && /nicht übernommen/.test(error.message) && !/Stage/.test(error.message) && !error.abgelehnt,
+  );
+  const workFilesAfterOverflow = await fs.readdir(pipeline.work);
+  assert.ok(!workFilesAfterOverflow.some((name) => name.endsWith('.png')), 'verwaistes Asset muss aus .content-studio entfernt werden');
+
+  // Wird dieselbe Asset-Datei bereits von einem Eintrag im Lauf genutzt, bleibt sie erhalten.
+  delivery.active.budgetBytes = 0;
+  const acceptedImage = await delivery.accept(token, imagePayload);
+  delivery.active.budgetBytes = BUDGET;
+  await assert.rejects(
+    delivery.accept(token, { ...imagePayload, document: { ...imagePayload.document, prompt: 'TEST no text copy' } }),
+    /Budget|budget/,
+  );
+  assert.ok((await fs.readdir(pipeline.work)).includes(acceptedImage.asset), 'referenziertes Asset darf nicht gelöscht werden');
+});
+
+test('D-19: publish and recover reuse prebuilt vocabulary and situation lists across entries', async (t) => {
+  const { pipeline } = await setup(t);
+  const word = {
+    id: 'ki-en-reuse', language: 'en', term: 'leaf', german: 'Blatt', romanization: 'leaf',
+    partOfSpeech: 'noun', register: 'neutral', isConcrete: false, syllables: [],
+    sourceVerified: false, verificationNote: 'KI-Test',
+  };
+  await pipeline.stage({ kind: 'vocabulary', document: word });
+  await pipeline.stage({ kind: 'situations', document: situation });
+  await pipeline.stage({ kind: 'situations', document: situationB() });
+
+  const publishVocabRefs = [];
+  const publishSitRefs = [];
+  const originalCheck = pipeline.checkEntry.bind(pipeline);
+  pipeline.checkEntry = (entry, file, toneWortschatz, toneSituationen) => {
+    publishVocabRefs.push(toneWortschatz);
+    publishSitRefs.push(toneSituationen);
+    return originalCheck(entry, file, toneWortschatz, toneSituationen);
+  };
+  await pipeline.publish();
+  assert.equal(publishVocabRefs.length, 3);
+  assert.ok(publishVocabRefs.every((ref) => ref === publishVocabRefs[0]), 'publish muss dieselbe Wortschatzliste wiederverwenden');
+  assert.ok(publishSitRefs.every((ref) => ref === publishSitRefs[0]), 'publish muss dieselbe Dialogliste wiederverwenden');
+  assert.equal(publishSitRefs[0].length, 2);
+
+  const delivery = new AutomaticDelivery(pipeline);
+  const { token } = await delivery.begin();
+  await delivery.accept(token, { kind: 'situations', document: { ...situation, id: 'greeting-A1-de_to_th-003' } });
+  await delivery.accept(token, { kind: 'situations', document: { ...situation, id: 'greeting-A1-de_to_th-004' } });
+
+  const recoverVocabRefs = [];
+  const recoverSitRefs = [];
+  const restarted = new AutomaticDelivery(pipeline);
+  pipeline.checkEntry = (entry, file, toneWortschatz, toneSituationen) => {
+    recoverVocabRefs.push(toneWortschatz);
+    recoverSitRefs.push(toneSituationen);
+    return originalCheck(entry, file, toneWortschatz, toneSituationen);
+  };
+  await restarted.recover();
+  assert.equal(recoverVocabRefs.length, 2);
+  assert.ok(recoverVocabRefs.every((ref) => ref === recoverVocabRefs[0]), 'recover muss dieselbe Wortschatzliste wiederverwenden');
+  assert.ok(recoverSitRefs.every((ref) => ref === recoverSitRefs[0]), 'recover muss dieselbe Dialogliste wiederverwenden');
+  assert.equal(recoverSitRefs[0].length, 4);
+});

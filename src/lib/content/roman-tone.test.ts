@@ -30,6 +30,17 @@ describe('Tonfolge aus Paiboon-artiger Umschrift', () => {
     expect(tonAusRomanToken('khʉ̂ʉn')).toBe('falling');
   });
 
+  it('erkennt großgeschriebene Vokalbuchstaben und verweigert Markierungen auf Groß-Konsonanten (I-6)', () => {
+    expect(tonfolgeAusRoman('À-rɔ̀i')).toEqual(['low', 'low']);
+    expect(tonAusRomanToken('Ái')).toBe('high');
+    expect(tonAusRomanToken('Ôo')).toBe('falling');
+    expect(tonAusRomanToken('En')).toBe('mid');
+    expect(tonAusRomanToken('Ǎ')).toBe('rising');
+    expect(tonAusRomanToken('Æ̂ŋ')).toBe('falling');
+    expect(tonAusRomanToken('Ʉ́')).toBe('high');
+    expect(tonAusRomanToken('Ńgo')).toBeNull();
+  });
+
   it('verweigert alles, was nicht eindeutig ist — kein geratener Ton', () => {
     expect(tonAusRomanToken('áà')).toBeNull(); // zwei verschiedene Markierungen
     expect(tonAusRomanToken('ng')).toBeNull(); // kein Vokalbuchstabe

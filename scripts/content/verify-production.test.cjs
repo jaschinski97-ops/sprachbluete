@@ -49,3 +49,18 @@ test('Produktionsgate: Sprachdateien nur aus einem Katalogstand', t => {
   write('assets/catalog/es.abc.catalog', JSON.stringify({ format: 2, language: 'es', sourceCatalogSha256: 'alt' }));
   assert.throws(() => verify(root), /2 verschiedenen Katalogständen/);
 });
+
+test('Produktionsgate blockiert api.openai.com und api.deepseek.com in gebündelten Dateien', t => {
+  for (const host of ['api.openai.com', 'api.deepseek.com']) {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'thaispeaker-production-host-'));
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    for (const platform of ['ios', 'web']) {
+      const file = path.join(root, platform, 'entry-test.js.map');
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, JSON.stringify({ sources: [] }));
+    }
+    fs.writeFileSync(path.join(root, 'settings.html'), '<main/>');
+    fs.writeFileSync(path.join(root, 'web/bundle.js'), `const url = "https://${host}/v1/chat";`);
+    assert.throws(() => verify(root), /Schlüssel- oder Anbietercode/);
+  }
+});

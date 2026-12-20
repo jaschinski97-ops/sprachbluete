@@ -236,6 +236,22 @@ describe('silbenweise Prüfung gegen den übergebenen Bestand', () => {
     expect(sollToneFuerClip({ language: 'th', kind: 'vocab', sourceId: kaputt.id, text: kaputt.term }, [kaputt])).toBeNull();
   });
 
+  it('normalisiert Leerraum beim vocab-Textvergleich wie bei example (I-12)', () => {
+    const wort: ToneWort = {
+      id: 'ki-th-space',
+      term: '  ทด  สอบ ',
+      syllables: [{ tone: 'high', roman: 'thót' }, { tone: 'low', roman: 'sɔ̀ɔp' }],
+      verificationNote: 'KI-Kreuzprüfung bestanden (Test)',
+    };
+    expect(sollToneFuerClip({ language: 'th', kind: 'vocab', sourceId: wort.id, text: 'ทด สอบ' }, [wort])).toEqual({
+      toene: ['high', 'low'],
+      quelle: 'wort-silben',
+      wortId: wort.id,
+      roman: ['thót', 'sɔ̀ɔp'],
+    });
+    expect(sollToneFuerClip({ language: 'th', kind: 'vocab', sourceId: wort.id, text: 'ทดสอบ' }, [wort])).toBeNull();
+  });
+
   it('prüft die Register-Ordnung zwischen Silben desselben Clips — ohne Sprecherreferenz', () => {
     // Konstanttöne nur mit ganzzahliger Periode bei 8 kHz (160/200/320 Hz):
     // sonst fängt die Autokorrelation Suboktaven ein und der Test wird

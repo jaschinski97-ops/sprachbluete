@@ -155,14 +155,14 @@ export async function rateCard(
   now: number = Date.now()
 ): Promise<FSRSCardState> {
   const db = store ?? (await getStore());
-  return transact(db, async () => {
-    const current = (await loadCardState(card.vocabId, card.direction, db)) ?? card;
+  return transact(db, async (tx) => {
+    const current = (await loadCardState(card.vocabId, card.direction, tx)) ?? card;
     const updated = reviewCard(current, rating, now);
-    await saveCardState(updated, db);
+    await saveCardState(updated, tx);
     // Einziger Ort, an dem bewertet wird - deshalb auch der einzige Ort, an dem
     // das Tagesprotokoll fortgeschrieben werden muss. Ohne eigene Sperre, weil
     // die Transaktion den Store schon exklusiv haelt.
-    await recordReviewInTransaction(card.direction, rating, now, db);
+    await recordReviewInTransaction(card.direction, rating, now, tx);
     return updated;
   });
 }

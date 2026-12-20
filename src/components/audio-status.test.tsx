@@ -17,23 +17,29 @@ jest.mock('@/lib/i18n', () => {
 
 const mockPlayback = jest.fn();
 const mockHasClip = jest.fn();
+const mockStop = jest.fn(async () => {});
 const mockRecord = jest.fn(async () => {});
+const mockBuildDrillSession = jest.fn();
 jest.mock('@/lib/audio', () => ({
   playPronunciationWithStatus: (...args: unknown[]) => mockPlayback(...args),
   hasPronunciationClip: (...args: unknown[]) => mockHasClip(...args),
+  stopPronunciation: () => mockStop(),
   isLanguageAvailable: async () => true,
 }));
 jest.mock('@/lib/review-log', () => ({ recordDrill: (...args: unknown[]) => mockRecord(...args as []) }));
 jest.mock('@/lib/drills/session', () => ({
-  buildDrillSession: async (options: { isEligible: (entry: unknown) => Promise<boolean> }) => {
-    const word = require('@/test-fixtures/legacy-vocabulary').VOCABULARY_TH.find((entry: { id: string }) => entry.id === 'kha');
-    return { questions: await options.isEligible(word) ? [require('@/lib/drills/questions').buildToneQuestion(word)] : [] };
-  },
-  scoreAnswers: () => ({ correct: 0, total: 0 }),
+  buildDrillSession: (options: { isEligible: (entry: unknown) => Promise<boolean> }) => mockBuildDrillSession(options),
+  scoreAnswers: (answers: { correct: boolean }[]) => ({ correct: answers.filter((a) => a.correct).length, total: answers.length }),
 }));
 const word = VOCABULARY_TH.find(entry => entry.id === 'kha')!;
 let tree: ReactTestRenderer;
-beforeEach(() => { jest.clearAllMocks(); });
+beforeEach(() => {
+  jest.clearAllMocks();
+  mockBuildDrillSession.mockImplementation(async (options: { isEligible?: (entry: unknown) => Promise<boolean> }) => {
+    const eligible = options.isEligible ? await options.isEligible(word) : true;
+    return { questions: eligible ? [buildToneQuestion(word)] : [] };
+  });
+});
 afterEach(async () => { await act(async () => tree?.unmount()); });
 
 test('X_to_de-Karte: Brückenseite stumm; aufgedeckt liest die Gerätestimme das deutsche Wort', async () => {
@@ -89,4 +95,36 @@ test('tone answers stay blocked until a passed clip actually starts', async () =
   await act(async () => finish({ kind: 'asset', toneStatus: 'passed', label: 'audio.tonePassed' }));
   expect(option().props.disabled).toBe(false);
   await act(async () => option().props.onPress()); expect(mockRecord).toHaveBeenCalledTimes(1);
+});
+
+test('DrillRunner guards double answers, skips grammarIntro for 1 question, and stops audio on unmount (S-6)', async () => {
+  mockHasClip.mockResolvedValue(true);
+  mockPlayback.mockResolvedValue({ kind: 'asset', toneStatus: 'passed', label: 'audio.tonePassed' });
+  await act(async () => { tree = create(<DrillRunner drill="tone" language="th" onExit={() => {}} />); });
+  const label = buildToneQuestion(word).options[0].label;
+  const option = () => tree.root.findAll(node => typeof node.props.onPress === 'function' && node.props.accessibilityLabel === label)[0];
+  await act(async () => {
+    option().props.onPress();
+    option().props.onPress();
+  });
+  expect(mockRecord).toHaveBeenCalledTimes(1);
+  await act(async () => tree.unmount());
+  expect(mockStop).toHaveBeenCalled();
+
+  mockBuildDrillSession.mockResolvedValueOnce({
+    questions: [{
+      id: 'single-article',
+      drill: 'article',
+      vocabId: 'v1',
+      visible: 'Haus',
+      options: [{ label: 'das' }, { label: 'der' }],
+      correctIndex: 0,
+      solution: 'das Haus',
+      explanation: '',
+    }],
+  });
+  await act(async () => { tree = create(<DrillRunner drill="article" language="de" onExit={() => {}} />); });
+  const rendered = JSON.stringify(tree.toJSON());
+  expect(rendered).toContain('Haus');
+  expect(rendered).not.toContain('Beispiel');
 });

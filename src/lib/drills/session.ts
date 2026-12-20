@@ -214,6 +214,27 @@ function buildQuestion(
   }
 }
 
+function distinctDistractorCount(drill: DrillId, pool: readonly VocabEntry[]): number {
+  switch (drill) {
+    case 'deutschLesen':
+      return new Set(pool.map((entry) => entry.term).filter((term) => term.trim().length > 0)).size;
+    case 'irregularPast':
+      return new Set(
+        pool
+          .filter((entry) => entry.englishVerb?.irregular && entry.englishVerb.past)
+          .map((entry) => entry.englishVerb!.past)
+      ).size;
+    case 'partizip':
+      return new Set(
+        pool
+          .filter((entry) => entry.englishVerb?.irregular && entry.englishVerb.participle)
+          .map((entry) => entry.englishVerb!.participle)
+      ).size;
+    default:
+      return Infinity;
+  }
+}
+
 export async function buildDrillSession(options: DrillSessionOptions): Promise<DrillSession> {
   const drill = options.drill;
   const direction = options.direction ?? directionForDrill(drill, options.language);
@@ -247,6 +268,10 @@ export async function buildDrillSession(options: DrillSessionOptions): Promise<D
   );
   const eligibility = options.isEligible ? await Promise.all(potential.map(options.isEligible)) : potential.map(() => true);
   const candidates = potential.filter((_, i) => eligibility[i]);
+  const pool = distinctDistractorCount(drill, candidates) >= 4 ? candidates : entries;
+  if (distinctDistractorCount(drill, pool) < 4) {
+    return { drill, questions: [], available: 0 };
+  }
 
   const chosen = selectPracticeWords(candidates, {
     idOf: (entry) => entry.id,
@@ -261,7 +286,7 @@ export async function buildDrillSession(options: DrillSessionOptions): Promise<D
 
   return {
     drill,
-    questions: chosen.map((entry) => buildQuestion(drill, entry, candidates, random, direction, anchor, ui)),
+    questions: chosen.map((entry) => buildQuestion(drill, entry, pool, random, direction, anchor, ui)),
     available: candidates.length,
   };
 }

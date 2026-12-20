@@ -252,10 +252,11 @@ function ChoiceQuiz({ kind, language, player, onExit }: {
   onExit: () => void;
 }) {
   const { t } = useLocale();
+  const [seed] = useState(() => Date.now());
   const [round, setRound] = useState(0);
   const questions = useMemo(
-    () => numberQuestions(kind === 'number' ? NUMBER_QUIZ_VALUES : PRICE_QUIZ_VALUES, seededRandom(Date.now() + round), kind === 'number' ? 10 : 8),
-    [kind, round]
+    () => numberQuestions(kind === 'number' ? NUMBER_QUIZ_VALUES : PRICE_QUIZ_VALUES, seededRandom(seed + round), kind === 'number' ? 10 : 8),
+    [kind, round, seed]
   );
   const spoken = useCallback((value: number) => (kind === 'number' ? numberWord(language, value) : priceText(language, value)), [kind, language]);
   const label = (value: number) => (kind === 'number' ? String(value) : priceText(language, value).label);
@@ -463,9 +464,10 @@ function spelled(language: LatinLanguage, word: string): { shown: string; spoken
 function SpellingStep({ language, onExit }: { language: LatinLanguage; onExit: () => void }) {
   const { t, uiLanguage } = useLocale();
   const player = usePlayer(language);
+  const [seed] = useState(() => Date.now());
   const [round, setRound] = useState(0);
   const words = useMemo(() => spellingWords(language, activeVocabularyFor(language)), [language]);
-  const questions = useMemo(() => spellingQuestions(words, seededRandom(Date.now() + round)), [words, round]);
+  const questions = useMemo(() => spellingQuestions(words, seededRandom(seed + round)), [words, round, seed]);
 
   if (questions.length === 0) {
     return (

@@ -37,22 +37,36 @@ type PackIndex = {
 };
 
 const indexCache = new Map<PackLanguage, PackIndex | null>();
+const cacheRevisions = new Map<PackLanguage, number>();
+let globalRevision = 0;
+
+function revisionOf(language: PackLanguage): number {
+  return globalRevision + (cacheRevisions.get(language) ?? 0);
+}
 
 /** Verwirft das gemerkte Paket-Index (nach Installation/Deinstallation rufen). */
 export function invalidatePackCache(language?: PackLanguage): void {
-  if (language) indexCache.delete(language);
-  else indexCache.clear();
+  if (language) {
+    indexCache.delete(language);
+    cacheRevisions.set(language, (cacheRevisions.get(language) ?? 0) + 1);
+  } else {
+    indexCache.clear();
+    globalRevision += 1;
+  }
 }
 
 async function loadPackIndex(language: PackLanguage): Promise<PackIndex | null> {
   const cached = indexCache.get(language);
   if (cached !== undefined) return cached;
+  const revision = revisionOf(language);
   const pack = await activePack(language);
+  if (revision !== revisionOf(language)) return null;
   if (!pack) {
     indexCache.set(language, null);
     return null;
   }
   const manifest = await readInstalledManifest(language, pack.version);
+  if (revision !== revisionOf(language)) return null;
   if (!manifest) {
     indexCache.set(language, null);
     return null;

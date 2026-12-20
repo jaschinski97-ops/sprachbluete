@@ -54,47 +54,114 @@ class WebDataStore implements DataStore {
    */
   private chain: Promise<unknown> = Promise.resolve();
 
-  /** > 0, solange eine Transaktion läuft: Zugriffe aus ihrer Mitte umgehen die Kette. */
-  private txDepth = 0;
-  /** Zustand der Sammlungen von VOR der Transaktion — null heißt: war nicht im Cache. */
-  private txSnapshots = new Map<CollectionName, Map<string, unknown> | null>();
-  /** In der Transaktion veränderte Sammlungen — sie werden gemeinsam am Ende geflusht. */
-  private txDirty = new Set<CollectionName>();
-
   async init(): Promise<void> {
     await this.persistence.init();
   }
 
   /**
    * Transaktionale Schreibvorgänge für Aufrufer, die mehrere Dokumente
-   * ATOMAR brauchen (siehe `transact` in `./index`): Schreibvorgänge aus dem
-   * Inneren landen erst im Cache und werden gemeinsam geflusht; wirft die
-   * Arbeit, wird der Cache auf den Zustand davor zurückgerollt und nichts
-   * gelangt in die Persistenz. Im Browser schreibt eine IndexedDB-Transaktion
-   * alle geänderten Sammlungen atomar; erst oncomplete bestätigt den Erfolg.
+   * ATOMAR brauchen (siehe `transact` in `./index`): Schreibvorgänge über das
+   * übergebene `tx` landen erst im Cache und werden gemeinsam geflusht; wirft
+   * die Arbeit, wird der Cache auf den Zustand davor zurückgerollt und nichts
+   * gelangt in die Persistenz. Zugriffe auf den äußeren Store warten auf die
+   * Kette und treten nie in eine fremde Transaktion ein. Im Browser schreibt
+   * eine IndexedDB-Transaktion alle geänderten Sammlungen atomar; erst
+   * oncomplete bestätigt den Erfolg.
    */
-  async withTransactionAsync<T>(work: () => Promise<T>): Promise<T> {
+  async withTransactionAsync<T>(work: (tx: DataStore) => Promise<T>): Promise<T> {
     return this.enqueue(async () => {
-      this.txDepth += 1;
+      const txState = {
+        snapshots: new Map<CollectionName, Map<string, unknown> | null>(),
+        dirty: new Set<CollectionName>(),
+      };
+      let active = true;
+      const assertActive = () => {
+        if (!active) {
+          throw new Error('Transaktions-Handle ist bereits abgeschlossen.');
+        }
+      };
+      const txStore: DataStore = {
+        init: async () => {
+          assertActive();
+        },
+        get: async <V>(collection: CollectionName, id: string) => {
+          assertActive();
+          return this.getRaw<V>(collection, id);
+        },
+        getAll: async <V>(collection: CollectionName) => {
+          assertActive();
+          return this.getAllRaw<V>(collection);
+        },
+        getEntries: async <V>(collection: CollectionName) => {
+          assertActive();
+          return this.getEntriesRaw<V>(collection);
+        },
+        put: async <V>(collection: CollectionName, id: string, value: V) => {
+          assertActive();
+          await this.mutateRaw(
+            collection,
+            (bucket) => {
+              bucket.set(id, copy(value));
+            },
+            txState
+          );
+        },
+        putMany: async <V>(collection: CollectionName, entries: { id: string; value: V }[]) => {
+          assertActive();
+          if (entries.length === 0) return;
+          await this.mutateRaw(
+            collection,
+            (bucket) => {
+              for (const entry of entries) {
+                bucket.set(entry.id, copy(entry.value));
+              }
+            },
+            txState
+          );
+        },
+        remove: async (collection: CollectionName, id: string) => {
+          assertActive();
+          await this.mutateRaw(
+            collection,
+            (bucket) => {
+              bucket.delete(id);
+            },
+            txState
+          );
+        },
+        clear: async (collection: CollectionName) => {
+          assertActive();
+          await this.mutateRaw(
+            collection,
+            (bucket) => {
+              bucket.clear();
+            },
+            txState
+          );
+        },
+      };
       try {
-        const result = await work();
+        let result: T;
+        try {
+          result = await work(txStore);
+        } finally {
+          active = false;
+        }
         const entries: [string, string][] = [];
-        for (const collection of this.txDirty) {
+        for (const collection of txState.dirty) {
           const bucket = this.cache.get(collection);
           if (bucket) entries.push([storageKey(collection), JSON.stringify(Object.fromEntries(bucket))]);
         }
         if (entries.length) await this.persistence.set(entries);
         return result;
       } catch (error) {
-        for (const [collection, snapshot] of this.txSnapshots) {
+        for (const [collection, snapshot] of txState.snapshots) {
           if (snapshot) this.cache.set(collection, snapshot);
           else this.cache.delete(collection);
         }
         throw error;
       } finally {
-        this.txDepth = 0;
-        this.txSnapshots.clear();
-        this.txDirty.clear();
+        active = false;
       }
     });
   }
@@ -106,12 +173,6 @@ class WebDataStore implements DataStore {
       () => undefined
     );
     return result;
-  }
-
-  /** Innerhalb einer Transaktion gehört der Zugriff ihr; die Kette hält sie exklusiv. */
-  private run<T>(operation: () => Promise<T>): Promise<T> {
-    if (this.txDepth > 0) return operation();
-    return this.enqueue(operation);
   }
 
   private async loadNow(collection: CollectionName): Promise<Map<string, unknown>> {
@@ -138,59 +199,66 @@ class WebDataStore implements DataStore {
     await this.persistence.set([[storageKey(collection), JSON.stringify(Object.fromEntries(bucket))]]);
   }
 
-  /** Merkt sich für die rollback-fähige Transaktion, welche Sammlung sich ändert. */
-  private noteMutation(collection: CollectionName): void {
-    if (this.txDepth === 0) return;
-    if (!this.txSnapshots.has(collection)) {
-      const current = this.cache.get(collection);
-      this.txSnapshots.set(collection, current ? new Map(current) : null);
+  private async mutateRaw(
+    collection: CollectionName,
+    change: (bucket: Map<string, unknown>) => void,
+    txState?: {
+      snapshots: Map<CollectionName, Map<string, unknown> | null>;
+      dirty: Set<CollectionName>;
     }
-    this.txDirty.add(collection);
+  ): Promise<void> {
+    const bucket = await this.loadNow(collection);
+    if (txState) {
+      if (!txState.snapshots.has(collection)) {
+        txState.snapshots.set(collection, new Map(bucket));
+      }
+      txState.dirty.add(collection);
+      change(bucket);
+      return;
+    }
+    const snapshot = new Map(bucket);
+    change(bucket);
+    try {
+      await this.flushNow(collection, bucket);
+    } catch (error) {
+      this.cache.set(collection, snapshot);
+      throw error;
+    }
   }
 
-  private async mutate(
-    collection: CollectionName,
-    change: (bucket: Map<string, unknown>) => void
-  ): Promise<void> {
-    await this.run(async () => {
-      const bucket = await this.loadNow(collection);
-      this.noteMutation(collection);
-      const snapshot = new Map(bucket);
-      change(bucket);
-      // Außerhalb einer Transaktion wird sofort geflusht — innerhalb sammelt
-      // die Transaktion die Sammlungen ein und flusht sie gemeinsam.
-      if (this.txDepth === 0) {
-        try { await this.flushNow(collection, bucket); }
-        catch (error) { this.cache.set(collection, snapshot); throw error; }
-      }
-    });
+  private async getRaw<T>(collection: CollectionName, id: string): Promise<T | null> {
+    const bucket = await this.loadNow(collection);
+    return bucket.has(id) ? copy(bucket.get(id) as T) : null;
+  }
+
+  private async getAllRaw<T>(collection: CollectionName): Promise<T[]> {
+    const bucket = await this.loadNow(collection);
+    return [...bucket.values()].map((value) => copy(value)) as T[];
+  }
+
+  private async getEntriesRaw<T>(collection: CollectionName): Promise<{ id: string; value: T }[]> {
+    const bucket = await this.loadNow(collection);
+    return [...bucket.entries()].map(([id, value]) => ({ id, value: copy(value) as T }));
   }
 
   async get<T>(collection: CollectionName, id: string): Promise<T | null> {
-    return this.run(async () => {
-      const bucket = await this.loadNow(collection);
-      return bucket.has(id) ? copy(bucket.get(id) as T) : null;
-    });
+    return this.enqueue(() => this.getRaw<T>(collection, id));
   }
 
   async getAll<T>(collection: CollectionName): Promise<T[]> {
-    return this.run(async () => {
-      const bucket = await this.loadNow(collection);
-      return [...bucket.values()].map((value) => copy(value)) as T[];
-    });
+    return this.enqueue(() => this.getAllRaw<T>(collection));
   }
 
   async getEntries<T>(collection: CollectionName): Promise<{ id: string; value: T }[]> {
-    return this.run(async () => {
-      const bucket = await this.loadNow(collection);
-      return [...bucket.entries()].map(([id, value]) => ({ id, value: copy(value) as T }));
-    });
+    return this.enqueue(() => this.getEntriesRaw<T>(collection));
   }
 
   async put<T>(collection: CollectionName, id: string, value: T): Promise<void> {
-    await this.mutate(collection, (bucket) => {
-      bucket.set(id, copy(value));
-    });
+    return this.enqueue(() =>
+      this.mutateRaw(collection, (bucket) => {
+        bucket.set(id, copy(value));
+      })
+    );
   }
 
   async putMany<T>(
@@ -198,23 +266,29 @@ class WebDataStore implements DataStore {
     entries: { id: string; value: T }[]
   ): Promise<void> {
     if (entries.length === 0) return;
-    await this.mutate(collection, (bucket) => {
-      for (const entry of entries) {
-        bucket.set(entry.id, copy(entry.value));
-      }
-    });
+    return this.enqueue(() =>
+      this.mutateRaw(collection, (bucket) => {
+        for (const entry of entries) {
+          bucket.set(entry.id, copy(entry.value));
+        }
+      })
+    );
   }
 
   async remove(collection: CollectionName, id: string): Promise<void> {
-    await this.mutate(collection, (bucket) => {
-      bucket.delete(id);
-    });
+    return this.enqueue(() =>
+      this.mutateRaw(collection, (bucket) => {
+        bucket.delete(id);
+      })
+    );
   }
 
   async clear(collection: CollectionName): Promise<void> {
-    await this.mutate(collection, (bucket) => {
-      bucket.clear();
-    });
+    return this.enqueue(() =>
+      this.mutateRaw(collection, (bucket) => {
+        bucket.clear();
+      })
+    );
   }
 }
 

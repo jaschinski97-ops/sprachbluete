@@ -132,6 +132,38 @@ function createScriptProcessorNode(
   return node;
 }
 
+async function disposeWebResources(resources: {
+  context: AudioContext;
+  mediaStream: MediaStream | null;
+  source?: MediaStreamAudioSourceNode | null;
+  captureNode?: AudioWorkletNode | ScriptProcessorNode | null;
+  silentGain?: GainNode | null;
+}): Promise<void> {
+  // Tracks zuerst stoppen: Das beendet den System-Mikrofonindikator auch
+  // dann sofort, wenn context.close() spaeter ablehnt.
+  try {
+    resources.mediaStream?.getTracks().forEach((track) => track.stop());
+  } catch {
+    // Der Stream kann vom Browser bereits beendet worden sein.
+  }
+  if (resources.captureNode) {
+    if ('port' in resources.captureNode) {
+      resources.captureNode.port.onmessage = null;
+    } else {
+      resources.captureNode.onaudioprocess = null;
+    }
+  }
+  for (const node of [resources.source, resources.captureNode, resources.silentGain]) {
+    if (!node) continue;
+    try {
+      node.disconnect();
+    } catch {
+      // Disconnect ist idempotent gemeint; manche Browser werfen trotzdem.
+    }
+  }
+  await resources.context.close().catch(() => {});
+}
+
 /**
  * Web-Aufnahme direkt aus getUserMedia/Web Audio.
  *
@@ -192,27 +224,7 @@ export function useMicrophoneCapture(
     const resources = resourcesRef.current;
     resourcesRef.current = null;
     if (!resources) return;
-
-    // Tracks zuerst stoppen: Das beendet den System-Mikrofonindikator auch
-    // dann sofort, wenn context.close() spaeter ablehnt.
-    try {
-      resources.mediaStream.getTracks().forEach((track) => track.stop());
-    } catch {
-      // Der Stream kann vom Browser bereits beendet worden sein.
-    }
-    if ('port' in resources.captureNode) {
-      resources.captureNode.port.onmessage = null;
-    } else {
-      resources.captureNode.onaudioprocess = null;
-    }
-    for (const node of [resources.source, resources.captureNode, resources.silentGain]) {
-      try {
-        node.disconnect();
-      } catch {
-        // Disconnect ist idempotent gemeint; manche Browser werfen trotzdem.
-      }
-    }
-    await resources.context.close().catch(() => {});
+    await disposeWebResources(resources);
   }, []);
 
   // Nimmt jeden Puffer aus Worklet bzw. ScriptProcessor entgegen: sammelt bis zur Zeitgrenze, meldet den Fortschritt
@@ -323,7 +335,9 @@ export function useMicrophoneCapture(
     },
     [clearTimer, releaseResources, resetBuffers, updateView]
   );
-  finishRef.current = finish;
+  useEffect(() => {
+    finishRef.current = finish;
+  }, [finish]);
 
   // Harter Abbruch: Entwertet laufende Starts/Stopps über die Generation, gibt das Mikrofon frei und verwirft alles.
   const cancel = useCallback(() => {
@@ -377,6 +391,9 @@ export function useMicrophoneCapture(
 
     const context = createAudioContext(AudioContextClass);
     let mediaStream: MediaStream | null = null;
+    let source: MediaStreamAudioSourceNode | null = null;
+    let captureNode: AudioWorkletNode | ScriptProcessorNode | null = null;
+    let silentGain: GainNode | null = null;
     try {
       // Context und Berechtigungsdialog entstehen beide aus dem ausdruecklichen
       // Start-Klick. Es gibt keinen Permission-Check beim Mounten.
@@ -393,18 +410,20 @@ export function useMicrophoneCapture(
       });
 
       if (generation !== generationRef.current || !mountedRef.current) {
-        mediaStream.getTracks().forEach((track) => track.stop());
-        await context.close().catch(() => {});
+        await disposeWebResources({ context, mediaStream });
         return false;
       }
 
       // Aufnahmeknoten wählen: AudioWorklet, bei Fehler oder Fehlen der veraltete ScriptProcessor als Rückfall.
-      const source = context.createMediaStreamSource(mediaStream);
-      let captureNode: AudioWorkletNode | ScriptProcessorNode;
+      source = context.createMediaStreamSource(mediaStream);
       if (context.audioWorklet && typeof AudioWorkletNode !== 'undefined') {
         try {
           captureNode = await createWorkletNode(context, acceptSamples);
         } catch {
+          if (generation !== generationRef.current || !mountedRef.current) {
+            await disposeWebResources({ context, mediaStream, source });
+            return false;
+          }
           captureNode = createScriptProcessorNode(context, acceptSamples);
         }
       } else if (typeof context.createScriptProcessor === 'function') {
@@ -413,17 +432,23 @@ export function useMicrophoneCapture(
         throw new Error('Weder AudioWorklet noch ScriptProcessor ist verfuegbar.');
       }
 
+      // Generation vor dem Verbinden und Zuweisen an `resourcesRef` erneut prüfen,
+      // damit ein abgebrochener Start nie den laufenden Stream überschreibt oder leakt.
+      if (generation !== generationRef.current || !mountedRef.current) {
+        await disposeWebResources({ context, mediaStream, source, captureNode });
+        return false;
+      }
+
       // Der Knoten hängt über einen stummen Gain (0) am Ausgang: Der Graph wird verarbeitet, ohne dass das
       // Mikrofonsignal über die Lautsprecher zu hören ist.
-      const silentGain = context.createGain();
+      silentGain = context.createGain();
       silentGain.gain.value = 0;
       source.connect(captureNode);
       captureNode.connect(silentGain);
       silentGain.connect(context.destination);
       resourcesRef.current = { context, mediaStream, source, captureNode, silentGain };
     } catch (error) {
-      mediaStream?.getTracks().forEach((track) => track.stop());
-      await context.close().catch(() => {});
+      await disposeWebResources({ context, mediaStream, source, captureNode, silentGain });
       if (generation !== generationRef.current || !mountedRef.current) return false;
       statusRef.current = 'idle';
       updateView({ status: 'idle', error: webStartError(error) });

@@ -65,11 +65,16 @@ describe('rateCard unter Nebenläufigkeit', () => {
     // Ein Zustand VOR der Transaktion — er muss auch im Fehlerfall bleiben.
     await store.put('cards', 'alt:th_to_de', { ...createCardState('alt', 'th_to_de', T0) });
 
-    const originalPut = store.put.bind(store);
-    store.put = async (collection, id, value) => {
-      if (collection === 'reviewLog') throw new Error('Platte voll');
-      return originalPut(collection, id, value);
-    };
+    const baseTx = store.withTransactionAsync.bind(store);
+    store.withTransactionAsync = async <T>(work: (tx: DataStore) => Promise<T>) =>
+      baseTx(async (tx) => {
+        const originalPut = tx.put.bind(tx);
+        tx.put = async (collection, id, value) => {
+          if (collection === 'reviewLog') throw new Error('Platte voll');
+          return originalPut(collection, id, value);
+        };
+        return work(tx);
+      });
 
     const card = createCardState('gai', 'th_to_de', T0);
     await expect(rateCard(card, 3, store, T0)).rejects.toThrow('Platte voll');

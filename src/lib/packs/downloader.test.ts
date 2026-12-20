@@ -102,7 +102,8 @@ describe('installLanguagePack via local helper override', () => {
     expect(mock.__fileAt(`${installedPackUri('th', 2)}/audio/x.mp3`)).toEqual(Buffer.alloc(4, 9));
     expect((await activePack('th'))?.version).toBe(2);
     expect(await installedVersions('th')).toEqual([2]);
-    // Cache-Zip ist weg.
+    // Cache-Zip liegt unter Paths.cache (nicht Dokumente) und ist danach weg.
+    expect(mock.__fileAt(`file:///mock-cache/${packZipUrl(OVERRIDE_CONFIG, 'th', 2).split('/').pop()}`)).toBeUndefined();
     expect(mock.__fileAt(`file:///mock-doc/packs/${packZipUrl(OVERRIDE_CONFIG, 'th', 2).split('/').pop()}`)).toBeUndefined();
     // Alle Stufen in sinnvoller Reihenfolge gemeldet (zweites 'download' =
     // Fortschritts-Event des Download-Tasks selbst).
@@ -138,6 +139,7 @@ describe('installLanguagePack via local helper override', () => {
     expect(mock.__fileAt(`${installedPackUri('th', 2)}/manifest.json`)).toBeUndefined();
     expect((await activePack('th'))?.version).toBe(1); // fruehere Installation unangetastet
     // Cache-Zip aufgeraeumt, trotz Fehlschlag.
+    expect(mock.__fileAt('file:///mock-cache/thai-pack-th-v2.zip')).toBeUndefined();
     expect(mock.__fileAt('file:///mock-doc/packs/thai-pack-th-v2.zip')).toBeUndefined();
   });
 
@@ -235,4 +237,207 @@ describe('latestPackRelease (Größe für den Laden-Knopf)', () => {
   test('Netzfehler wirft (die Oberfläche bleibt dann still)', async () => {
     await expect(latestPackRelease('th', { fetch: fakeFetch(new Map()), config: OVERRIDE_CONFIG })).rejects.toThrow();
   });
+});
+
+describe('Regressions P-2, P-3, P-10, P-13', () => {
+  test('P-2: Re-Install derselben Version behält altes Paket bei Extract-Fehler', async () => {
+    const oldRelease = releaseFixture(1, 50);
+    mock.__seedFile(`${installedPackUri('th', 1)}/manifest.json`, JSON.stringify(oldRelease));
+    mock.__seedFile(`${installedPackUri('th', 1)}/audio/x.mp3`, Buffer.alloc(4, 1));
+    await activatePack('th', 1);
+    const zip = Buffer.alloc(50, 2);
+    mock.__setDownload(packZipUrl(OVERRIDE_CONFIG, 'th', 1), zip);
+
+    let extractedTo = '';
+    const failingExtractor: PackExtractor = {
+      async extract(_zipUri, destDirUri) {
+        extractedTo = destDirUri;
+        mock.__seedFile(`${destDirUri}/audio/x.mp3`, Buffer.alloc(2, 9));
+        throw new Error('unzip failed');
+      },
+    };
+
+    await expect(installLanguagePack('th', {
+      version: 1,
+      deps: {
+        fetch: fakeFetch(new Map([
+          ['http://localhost:8082/packs/th/index.json', JSON.stringify({ versions: [1], latest: 1 })],
+          ['http://localhost:8082/packs/th/thai-pack-th-v1.manifest.json', JSON.stringify(oldRelease)],
+        ])),
+        extractor: failingExtractor,
+        config: OVERRIDE_CONFIG,
+      },
+    })).rejects.toMatchObject({ stage: 'extract' });
+
+    expect(extractedTo).toBe(`${installedPackUri('th', 1)}.tmp`);
+    expect(mock.__fileAt(`${extractedTo}/audio/x.mp3`)).toBeUndefined();
+    expect(mock.__fileAt(`${installedPackUri('th', 1)}/audio/x.mp3`)).toEqual(Buffer.alloc(4, 1));
+    expect((await activePack('th'))?.version).toBe(1);
+  });
+
+  test('P-3: fehlgeschlagene Verifikation löscht Staging und erhält vorhandenes Paket', async () => {
+    const oldRelease = releaseFixture(1, 50);
+    mock.__seedFile(`${installedPackUri('th', 1)}/manifest.json`, JSON.stringify(oldRelease));
+    mock.__seedFile(`${installedPackUri('th', 1)}/audio/x.mp3`, Buffer.alloc(4, 3));
+    await activatePack('th', 1);
+    mock.__setDownload(packZipUrl(OVERRIDE_CONFIG, 'th', 1), Buffer.alloc(50, 4));
+
+    const corruptExtractor: PackExtractor = {
+      async extract(_zipUri, destDirUri) {
+        mock.__seedFile(`${destDirUri}/manifest.json`, JSON.stringify(oldRelease));
+        mock.__seedFile(`${destDirUri}/audio/x.mp3`, Buffer.alloc(2, 8)); // falsche Größe
+      },
+    };
+
+    await expect(installLanguagePack('th', {
+      version: 1,
+      deps: {
+        fetch: fakeFetch(new Map([
+          ['http://localhost:8082/packs/th/index.json', JSON.stringify({ versions: [1], latest: 1 })],
+          ['http://localhost:8082/packs/th/thai-pack-th-v1.manifest.json', JSON.stringify(oldRelease)],
+        ])),
+        extractor: corruptExtractor,
+        config: OVERRIDE_CONFIG,
+      },
+    })).rejects.toMatchObject({ stage: 'verify' });
+
+    expect(mock.__fileAt(`${installedPackUri('th', 1)}.tmp/manifest.json`)).toBeUndefined();
+    expect(mock.__fileAt(`${installedPackUri('th', 1)}/audio/x.mp3`)).toEqual(Buffer.alloc(4, 3));
+  });
+
+  test('P-2: Rollback stellt altes v<N> wieder her, wenn staging.rename fehlschlägt', async () => {
+    const release = releaseFixture(1, 50);
+    mock.__seedFile(`${installedPackUri('th', 1)}/manifest.json`, JSON.stringify(release));
+    mock.__seedFile(`${installedPackUri('th', 1)}/audio/x.mp3`, Buffer.alloc(4, 5));
+    await activatePack('th', 1);
+    mock.__setDownload(packZipUrl(OVERRIDE_CONFIG, 'th', 1), Buffer.alloc(50, 6));
+
+    const origRename = mock.Directory.prototype.rename;
+    const renameSpy = jest.spyOn(mock.Directory.prototype, 'rename').mockImplementation(function (this: { uri: string }, name: string) {
+      if (this.uri.endsWith('/v1.tmp') && name === 'v1') {
+        throw new Error('disk full');
+      }
+      return origRename.call(this, name);
+    });
+
+    try {
+      await expect(installLanguagePack('th', {
+        version: 1,
+        deps: {
+          fetch: fakeFetch(new Map([
+            ['http://localhost:8082/packs/th/index.json', JSON.stringify({ versions: [1], latest: 1 })],
+            ['http://localhost:8082/packs/th/thai-pack-th-v1.manifest.json', JSON.stringify(release)],
+          ])),
+          extractor: fakeExtractor(release),
+          config: OVERRIDE_CONFIG,
+        },
+      })).rejects.toMatchObject({ stage: 'verify', message: expect.stringContaining('disk full') });
+    } finally {
+      renameSpy.mockRestore();
+    }
+
+    expect(mock.__fileAt(`${installedPackUri('th', 1)}/audio/x.mp3`)).toEqual(Buffer.alloc(4, 5));
+    expect(mock.__fileAt(`${installedPackUri('th', 1)}.tmp/manifest.json`)).toBeUndefined();
+    expect(mock.__fileAt(`${installedPackUri('th', 1)}.old/manifest.json`)).toBeUndefined();
+    expect((await activePack('th'))?.version).toBe(1);
+  });
+
+  test('P-10: lädt Zip in Paths.cache, räumt Alt-Zips derselben Sprache weg und prüft Abort nach downloadAsync', async () => {
+    const release = releaseFixture(2, 20);
+    mock.__seedFile('file:///mock-cache/thai-pack-th-v1.zip', Buffer.alloc(5, 1));
+    mock.__seedFile('file:///mock-cache/thai-pack-es-v1.zip', Buffer.alloc(5, 2));
+    const zipUrl = packZipUrl(OVERRIDE_CONFIG, 'th', 2);
+    mock.__setDownload(zipUrl, Buffer.alloc(20, 3));
+
+    const controller = new AbortController();
+    let extractCalled = false;
+    const extractor: PackExtractor = {
+      async extract() {
+        extractCalled = true;
+      },
+    };
+
+    await expect(installLanguagePack('th', {
+      signal: controller.signal,
+      onProgress: (event) => {
+        if (event.stage === 'download' && (event.bytesWritten ?? 0) === 20) controller.abort();
+      },
+      deps: {
+        fetch: fakeFetch(new Map([
+          ['http://localhost:8082/packs/th/index.json', JSON.stringify({ versions: [2], latest: 2 })],
+          ['http://localhost:8082/packs/th/thai-pack-th-v2.manifest.json', JSON.stringify(release)],
+        ])),
+        extractor,
+        config: OVERRIDE_CONFIG,
+      },
+    })).rejects.toMatchObject({ name: 'AbortError' });
+
+    expect(extractCalled).toBe(false);
+    expect(mock.__fileAt('file:///mock-cache/thai-pack-th-v1.zip')).toBeUndefined();
+    expect(mock.__fileAt('file:///mock-cache/thai-pack-th-v2.zip')).toBeUndefined();
+    expect(mock.__fileAt('file:///mock-cache/thai-pack-es-v1.zip')).toEqual(Buffer.alloc(5, 2));
+    expect(await activePack('th')).toBeNull();
+  });
+
+  test('P-13: lehnt v0 ab, prüft Array.isArray und meldet stage "version" bei HTTP-Fehler', async () => {
+    const config: PackConfig = { repo: 'OWNER/REPO', baseUrlOverride: null };
+    const api = 'https://api.github.com/repos/OWNER/REPO/releases?per_page=100';
+
+    await expect(latestPackRelease('th', {
+      fetch: fakeFetch(new Map([[api, JSON.stringify([{ tag_name: 'pack-th-v0' }])]])),
+      config,
+    })).resolves.toBeNull();
+
+    await expect(latestPackRelease('th', {
+      fetch: fakeFetch(new Map([[api, JSON.stringify({ message: 'rate limit' })]])),
+      config,
+    })).rejects.toMatchObject({ stage: 'version' });
+
+    await expect(latestPackRelease('th', {
+      fetch: fakeFetch(new Map()),
+      config,
+    })).rejects.toMatchObject({ stage: 'version' });
+  });
+
+  test('P-16: paginiert GitHub-Releases über Seite 1 und 2 und stoppt am Sicherheitslimit', async () => {
+    const config: PackConfig = { repo: 'nutzer/packs', baseUrlOverride: null };
+    const page1 = [
+      { tag_name: 'pack-th-v1' },
+      ...Array.from({ length: 99 }, (_, i) => ({ tag_name: `other-v${i}` })),
+    ];
+    const page2 = [{ tag_name: 'pack-th-v1' }, { tag_name: 'pack-th-v4' }];
+    const calls: FetchCall[] = [];
+    const responses = new Map([
+      ['https://api.github.com/repos/nutzer/packs/releases?per_page=100', JSON.stringify(page1)],
+      ['https://api.github.com/repos/nutzer/packs/releases?per_page=100&page=2', JSON.stringify(page2)],
+      ['https://github.com/nutzer/packs/releases/download/pack-th-v4/thai-pack-th-v4.manifest.json', JSON.stringify(releaseFixture(4, 12_345))],
+    ]);
+
+    await expect(latestPackRelease('th', { fetch: fakeFetch(responses, calls), config })).resolves.toEqual({
+      version: 4,
+      zipBytes: 12_345,
+    });
+    expect(calls.map((call) => call.url)).toEqual([
+      'https://api.github.com/repos/nutzer/packs/releases?per_page=100',
+      'https://api.github.com/repos/nutzer/packs/releases?per_page=100&page=2',
+      'https://github.com/nutzer/packs/releases/download/pack-th-v4/thai-pack-th-v4.manifest.json',
+    ]);
+
+    const infiniteCalls: FetchCall[] = [];
+    const fullNonMatchingPage = JSON.stringify(Array.from({ length: 100 }, (_, i) => ({ tag_name: `unrelated-${i}` })));
+    const infiniteFetch = (async (input: string | URL | Request) => {
+      infiniteCalls.push({ url: typeof input === 'string' ? input : input.toString() });
+      return { ok: true, status: 200, text: async () => fullNonMatchingPage };
+    }) as unknown as typeof fetch;
+    await expect(latestPackRelease('th', { fetch: infiniteFetch, config })).resolves.toBeNull();
+    expect(infiniteCalls).toHaveLength(10);
+  });
+
+  test.each(['null', '[]', '"text"', '42'])(
+    'Nebenbefund downloader.ts:124: index.json %s liefert null statt TypeError',
+    async (rawBody) => {
+      const fetchImpl = fakeFetch(new Map([['http://localhost:8082/packs/th/index.json', rawBody]]));
+      await expect(latestPackRelease('th', { fetch: fetchImpl, config: OVERRIDE_CONFIG })).resolves.toBeNull();
+    }
+  );
 });

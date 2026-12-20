@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, TextInput, View } from 'react-native';
 
 import { AufnahmeVergleich } from './aufnahme-vergleich';
@@ -118,37 +118,42 @@ export function TodayRoundRunner({
 
   // `erledigt`: flacher Zeiger über alle Aufgaben aller Segmente (siehe Kopfkommentar); `uebersprungen`: Segmentarten,
   // die per „Bereich überspringen“ ausgelassen wurden und in der Zusammenfassung genannt werden.
-  const [runde, setRunde] = useState<TodayRound | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [roundGen, setRoundGen] = useState(0);
+  const roundKey = `${direction}:${stage ?? ''}:${roundGen}`;
+  const [loaded, setLoaded] = useState<{ key: string; runde: TodayRound | null; error: string | null } | null>(null);
+  const runde = loaded?.key === roundKey ? loaded.runde : null;
+  const loadError = loaded?.key === roundKey ? loaded.error : null;
   const [erledigt, setErledigt] = useState(0);
   const [uebersprungen, setUebersprungen] = useState<RoundKind[]>([]);
+  const loadGen = useRef(0);
 
-  // Runde einmal pro Richtung/Stufe zusammenstellen; beim Verlassen läuft keine Wiedergabe weiter.
+  // Runde einmal pro Richtung/Stufe/Rundennummer zusammenstellen; beim Verlassen läuft keine Wiedergabe weiter.
   useEffect(() => {
-    let cancelled = false;
+    const genRef = loadGen;
+    const gen = ++genRef.current;
     buildTodayRound(direction, undefined, undefined, stage)
       .then((neu) => {
-        if (!cancelled) setRunde(neu);
+        if (gen === genRef.current) setLoaded({ key: roundKey, runde: neu, error: null });
       })
       .catch((e) => {
-        if (!cancelled) setLoadError(e instanceof Error ? e.message : String(e));
+        if (gen === genRef.current) {
+          setLoaded({ key: roundKey, runde: null, error: e instanceof Error ? e.message : String(e) });
+        }
       });
     return () => {
-      cancelled = true;
+      genRef.current += 1;
       void stopPronunciation();
     };
-  }, [direction, stage]);
+  }, [direction, stage, roundKey]);
 
-  // „Neue Runde“ bzw. „Erneut versuchen“: Zustand zurücksetzen und den Plan neu bauen.
+  // „Neue Runde“ bzw. „Erneut versuchen“: Zustand zurücksetzen und den Plan über neue Generation frisch bauen.
   const restart = useCallback(() => {
-    setRunde(null);
+    loadGen.current += 1;
+    void stopPronunciation();
     setErledigt(0);
     setUebersprungen([]);
-    setLoadError(null);
-    buildTodayRound(direction, undefined, undefined, stage)
-      .then(setRunde)
-      .catch((e) => setLoadError(e instanceof Error ? e.message : String(e)));
-  }, [direction, stage]);
+    setRoundGen((current) => current + 1);
+  }, []);
 
   // Die aktuelle Stelle im Strang: Segmente abarbeiten, bis der Zeiger passt. `position` ist der Index innerhalb
   // des Segments; hinter dem letzten Segment ist `segment` leer (Rundenende).
@@ -267,6 +272,7 @@ export function TodayRoundRunner({
 
       {segment.kind === 'cards' ? (
         <KartenSegment
+          key={`cards:${roundKey}:${position}`}
           direction={direction}
           items={runde.due.slice(0, runde.plan[segIndex].items)}
           position={position}
@@ -274,6 +280,7 @@ export function TodayRoundRunner({
         />
       ) : segment.kind === 'hoeren' ? (
         <HoerenSegment
+          key={`hoeren:${roundKey}`}
           sprache={sprache}
           direction={direction}
           onlyVocabIds={mixWordIds}
@@ -283,6 +290,7 @@ export function TodayRoundRunner({
         />
       ) : segment.kind === 'satz' ? (
         <SatzSegment
+          key={`satz:${roundKey}:${position}`}
           sprache={sprache}
           anchor={anchorOf(direction)}
           onlyVocabIds={mixWordIds}
@@ -292,6 +300,7 @@ export function TodayRoundRunner({
         />
       ) : segment.kind === 'diktat' ? (
         <DiktatSegment
+          key={`diktat:${roundKey}:${position}`}
           sprache={sprache}
           direction={direction}
           onlyVocabIds={mixWordIds}
@@ -301,7 +310,7 @@ export function TodayRoundRunner({
         />
       ) : (
         <ShadowingSegment
-          key={`shadowing:${position}`}
+          key={`shadowing:${roundKey}:${position}`}
           sprache={sprache}
           anchor={anchorOf(direction)}
           onlyVocabIds={mixWordIds}
@@ -336,9 +345,15 @@ function KartenSegment({
   const item = items[position];
   const [revealed, setRevealed] = useState(false);
   const [busy, setBusy] = useState(false);
+  const ratingRef = useRef(false);
+  const mountedRef = useRef(true);
 
-  // Neue Karte: wieder verdeckt starten.
-  useEffect(() => setRevealed(false), [position]);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   if (!item) {
     return (
@@ -348,11 +363,13 @@ function KartenSegment({
     );
   }
 
-  // Ein Speicherfehler blockiert die Runde nicht (`catch`); `busy` verhindert doppeltes Bewerten derselben Karte.
+  // Ein Speicherfehler blockiert die Runde nicht (`catch`); Ref + `busy` verhindern doppeltes Bewerten derselben Karte.
   const rate = async (rating: Rating) => {
-    if (busy) return;
+    if (ratingRef.current || busy) return;
+    ratingRef.current = true;
     setBusy(true);
     await rateCard(item.card, rating).catch(() => {});
+    if (!mountedRef.current) return;
     setBusy(false);
     onRated();
   };
@@ -426,7 +443,6 @@ function HoerenSegment({
   const { t } = useLocale();
   const [fragen, setFragen] = useState<DrillQuestion[] | null>(null);
   const [leer, setLeer] = useState(false);
-  const [chosen, setChosen] = useState<number | null>(null);
 
   // Sprachen ohne Wort-Hörübung (Definition) plant der Planer gar nicht erst;
   // ohne Drill wird unten ehrlich übersprungen.
@@ -461,11 +477,53 @@ function HoerenSegment({
 
   // `position % length`: Gibt es weniger Fragen als geplante Aufgaben, wiederholen sie sich reihum.
   const frage = fragen && fragen.length > 0 ? fragen[position % fragen.length] : null;
-  useEffect(() => setChosen(null), [position]);
+
+  if (!drill || leer) {
+    return (
+      <ThemedText type="small" themeColor="textSecondary">
+        {t('round.emptySkip')}
+      </ThemedText>
+    );
+  }
+
+  if (!frage) {
+    return (
+      <ThemedText type="small" themeColor="textSecondary">
+        {t('drill.assembling')}
+      </ThemedText>
+    );
+  }
+
+  return (
+    <HoerenFrage
+      key={`${position}:${frage.id}`}
+      frage={frage}
+      direction={direction}
+      onAnswered={onAnswered}
+    />
+  );
+}
+
+/** Eine einzelne Hörfrage — über `key` je Position frisch eingehängt (kein Flash alter Antworten). */
+function HoerenFrage({
+  frage,
+  direction,
+  onAnswered,
+}: {
+  frage: DrillQuestion;
+  direction: PairDirection;
+  onAnswered: () => void;
+}) {
+  const { t } = useLocale();
+  const [chosen, setChosen] = useState<number | null>(null);
+  const answeredRef = useRef(false);
+  const nextRef = useRef(false);
+  const playGen = useRef(0);
 
   const spiele = useCallback(() => {
-    if (!frage?.speak) return;
+    if (!frage.speak) return;
     const speak = frage.speak;
+    const gen = ++playGen.current;
     // Dieselbe Quelle wie die Einzelübung: Ton-Fragen nur mit tongeprüftem Clip.
     const request = { text: speak.text, language: speak.language, purpose: frage.drill === 'tone' ? 'tone' as const : 'general' as const };
     void (async () => {
@@ -473,6 +531,7 @@ function HoerenSegment({
         if (!await hasPronunciationClip(request) && await isLanguageAvailable(speak.language) === false) {
           return;
         }
+        if (gen !== playGen.current) return;
         await playPronunciationWithStatus(request);
       } catch {
         // Ohne Ton bleibt die Frage sichtbar — die Auswahl funktioniert.
@@ -480,18 +539,15 @@ function HoerenSegment({
     })();
   }, [frage]);
 
-  // Beim Erscheinen jeder Frage automatisch abspielen (`spiele` ändert sich mit der Frage).
+  // Beim Erscheinen jeder Frage automatisch abspielen; beim Wechsel/Unmount laufende Wiedergabe abbrechen.
   useEffect(() => {
     spiele();
+    const genRef = playGen;
+    return () => {
+      genRef.current += 1;
+      void stopPronunciation();
+    };
   }, [spiele]);
-
-  if (!drill || leer || !frage) {
-    return (
-      <ThemedText type="small" themeColor="textSecondary">
-        {t('round.emptySkip')}
-      </ThemedText>
-    );
-  }
 
   return (
     <ThemedView type="backgroundElement" style={styles.card}>
@@ -525,7 +581,8 @@ function HoerenSegment({
             key={`${option.label}:${i}`}
             onPress={() => {
               // Nur die erste Wahl zählt. Protokoll und Übungsgedächtnis, keine FSRS-Bewertung.
-              if (chosen !== null) return;
+              if (answeredRef.current || chosen !== null) return;
+              answeredRef.current = true;
               setChosen(i);
               void recordDrill(i === frage.correctIndex, Date.now(), undefined, frage.drill, direction).catch(() => {});
               if (drillPracticesWords(frage.drill)) {
@@ -556,7 +613,15 @@ function HoerenSegment({
         {/* Bei der Ton-Frage steht hier „Ton: Fallend“ — die Lösung allein
             nannte den Ton nicht. */}
         {frage.explanation ? <ThemedText type="small" themeColor="textSecondary">{frage.explanation}</ThemedText> : null}
-        <ThemedButton label={t('common.next')} onPress={onAnswered} variant="primary" />
+        <ThemedButton
+          label={t('common.next')}
+          onPress={() => {
+            if (nextRef.current) return;
+            nextRef.current = true;
+            onAnswered();
+          }}
+          variant="primary"
+        />
       </View> : null}
     </ThemedView>
   );
@@ -611,7 +676,7 @@ function SatzSegment({
   );
   const aufgabe = aufgaben.length > 0 ? aufgaben[position % aufgaben.length] : null;
   const [chosen, setChosen] = useState<string | null>(null);
-  useEffect(() => setChosen(null), [position]);
+  const nextRef = useRef(false);
 
   // Antwortoptionen mit festem Seed (Position und Aufgabe), damit sie beim Neuzeichnen nicht umspringen.
   const optionen = useMemo(() => {
@@ -670,7 +735,15 @@ function SatzSegment({
         <ThemedText type="smallBold" themeColor={chosen === aufgabe.text ? 'success' : 'error'}>
           {chosen === aufgabe.text ? t('drill.correct') : t('drill.wrong')}
         </ThemedText>
-        <ThemedButton label={t('common.next')} onPress={onAnswered} variant="primary" />
+        <ThemedButton
+          label={t('common.next')}
+          onPress={() => {
+            if (nextRef.current) return;
+            nextRef.current = true;
+            onAnswered();
+          }}
+          variant="primary"
+        />
       </View> : null}
     </ThemedView>
   );
@@ -713,21 +786,30 @@ function DiktatSegment({
   const [draft, setDraft] = useState('');
   const [ergebnis, setErgebnis] = useState<'passed' | 'failed' | null>(null);
   const [busy, setBusy] = useState(false);
+  const submitInFlight = useRef(false);
+  const submittedRef = useRef(false);
+  const nextRef = useRef(false);
+  const mountedRef = useRef(true);
 
   useEffect(() => {
-    setDraft('');
-    setErgebnis(null);
-  }, [position]);
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      void stopPronunciation();
+    };
+  }, []);
 
   // Leer prüfen wertete als „nicht bestanden“ — wie im Rollenspiel gesperrt.
   const pruefen = () => {
-    if (busy || ergebnis !== null || !task || !draft.trim()) return;
+    if (submitInFlight.current || submittedRef.current || busy || ergebnis !== null || !task || !draft.trim()) return;
+    submitInFlight.current = true;
+    submittedRef.current = true;
     setBusy(true);
     void (async () => {
       try {
         const config = dictationConfigFor(task.language);
         const score = scoreDictation(draft, task.text, config);
-        setErgebnis(score.passed ? 'passed' : 'failed');
+        if (mountedRef.current) setErgebnis(score.passed ? 'passed' : 'failed');
         // Protokoll und Übungsgedächtnis immer; die FSRS-Karte nur bei bestandenem Diktat (siehe unten).
         await recordDrill(score.passed, Date.now(), undefined, 'dictation', direction).catch(() => {});
         await recordWordPractice(task.vocabId, score.passed).catch(() => {});
@@ -741,7 +823,8 @@ function DiktatSegment({
           }
         }
       } finally {
-        setBusy(false);
+        submitInFlight.current = false;
+        if (mountedRef.current) setBusy(false);
       }
     })();
   };
@@ -785,7 +868,7 @@ function DiktatSegment({
         style={[styles.input, { color: colors.text, borderColor: colors.borderSubtle }]}
       />
       {ergebnis === null ? (
-        <ThemedButton label={t('dictation.check')} disabled={!draft.trim()} onPress={pruefen} />
+        <ThemedButton label={t('dictation.check')} disabled={busy || !draft.trim()} onPress={pruefen} />
       ) : (
         // Die eigene Eingabe bleibt oben im Feld stehen; darunter Lösung,
         // Umschrift und Bedeutung wie im eigenständigen Diktat. Vorher sprang
@@ -798,11 +881,19 @@ function DiktatSegment({
           {zeigtUmschrift(sprache) && task.roman ? (
             <ThemedText type="small" themeColor="textSecondary">{task.roman}</ThemedText>
           ) : null}
-          {/* Die deutsche Bedeutung nur auf der de-Brücke, wie im Diktat. */}
-          {anchorOf(direction) === 'de' && task.german ? (
-            <ThemedText type="small" themeColor="textSecondary">{task.german}</ThemedText>
+          {/* Die Satzbedeutung in der Ankersprache, wie im eigenständigen Diktat. */}
+          {task.meaning ? (
+            <ThemedText type="small" themeColor="textSecondary">{task.meaning}</ThemedText>
           ) : null}
-          <ThemedButton label={t('common.next')} onPress={onAnswered} variant="primary" />
+          <ThemedButton
+            label={t('common.next')}
+            onPress={() => {
+              if (nextRef.current) return;
+              nextRef.current = true;
+              onAnswered();
+            }}
+            variant="primary"
+          />
         </View>
       )}
     </ThemedView>
@@ -844,30 +935,36 @@ function ShadowingSegment({
   // Kurzfassung des Shadowing-Vergleichs (28.10.2026): nachsprechen,
   // aufnehmen, sich selbst und das Vorbild hören, erkannte Wörter.
   const capture = useMicrophoneCapture({ maxDurationMs: RUNDE_AUFNAHME_MS });
-  const [aufnahme, setAufnahme] = useState<CapturedPcm | null>(null);
-  useEffect(() => {
-    if (capture.lastCapture) setAufnahme(capture.lastCapture);
-  }, [capture.lastCapture]);
+  const [aufgenommen, setAufgenommen] = useState<CapturedPcm | null>(null);
+  const [verworfen, setVerworfen] = useState<CapturedPcm | null>(null);
+  const aufnahme =
+    aufgenommen ?? (capture.lastCapture && capture.lastCapture !== verworfen ? capture.lastCapture : null);
+  const playGen = useRef(0);
+  const nextRef = useRef(false);
   const aufnehmen = async () => {
-    setAufnahme(null);
+    playGen.current += 1;
+    setAufgenommen(null);
+    setVerworfen(capture.lastCapture);
+    capture.clear();
     await stopPronunciation();
     await capture.start();
   };
   const stoppen = async () => {
     const fertig = await capture.stop();
-    if (fertig) setAufnahme(fertig);
+    if (fertig) setAufgenommen(fertig);
   };
 
   // Liefert, ob wirklich etwas abgespielt wurde; `false` (kein Clip, keine Stimme, Fehler) lässt das Segment ausfallen.
-  const spiele = useCallback(async (): Promise<boolean> => {
+  const spiele = useCallback(async (gen: number): Promise<boolean> => {
     if (!aufgabe) return false;
     try {
       const request = { text: aufgabe.text, language: sprache, purpose: 'sentence' as const };
       if (!await hasPronunciationClip(request) && await isLanguageAvailable(sprache) === false) {
         return false;
       }
+      if (gen !== playGen.current) return false;
       await playPronunciationWithStatus(request);
-      return true;
+      return gen === playGen.current;
     } catch {
       return false;
     }
@@ -875,7 +972,17 @@ function ShadowingSegment({
 
   useEffect(() => {
     if (!aufgabe) return;
-    void spiele().then((played) => { if (!played) setFehlt(true); });
+    let cancelled = false;
+    const genRef = playGen;
+    const gen = ++genRef.current;
+    void spiele(gen).then((played) => {
+      if (!cancelled && gen === genRef.current && !played) setFehlt(true);
+    });
+    return () => {
+      cancelled = true;
+      genRef.current += 1;
+      void stopPronunciation();
+    };
   }, [aufgabe, spiele]);
 
   if (!aufgabe || fehlt) {
@@ -896,7 +1003,16 @@ function ShadowingSegment({
       <ThemedText type="small" themeColor="textSecondary">
         {t('round.shadowNoteMic')}
       </ThemedText>
-      <ThemedButton label={t('dictation.play')} disabled={capture.isRecording} onPress={() => { void spiele().then((played) => { if (!played) setFehlt(true); }); }} />
+      <ThemedButton
+        label={t('dictation.play')}
+        disabled={capture.isRecording}
+        onPress={() => {
+          const gen = ++playGen.current;
+          void spiele(gen).then((played) => {
+            if (gen === playGen.current && !played) setFehlt(true);
+          });
+        }}
+      />
       {capture.isRecording ? (
         <ThemedButton label={t('round.shadowStop', { seconds: Math.max(0, Math.ceil((RUNDE_AUFNAHME_MS - capture.elapsedMs) / 1000)) })} onPress={() => void stoppen()} />
       ) : (
@@ -906,7 +1022,15 @@ function ShadowingSegment({
         <ThemedText type="small" themeColor="textSecondary">{t(MIC_ERROR_KEYS[capture.error.code])}</ThemedText>
       ) : null}
       {aufnahme ? <AufnahmeVergleich text={aufgabe.text} roman={aufgabe.roman} sprache={sprache} aufnahme={aufnahme} kompakt /> : null}
-      <ThemedButton label={t('common.next')} disabled={capture.isRecording} onPress={onDone} />
+      <ThemedButton
+        label={t('common.next')}
+        disabled={capture.isRecording}
+        onPress={() => {
+          if (nextRef.current) return;
+          nextRef.current = true;
+          onDone();
+        }}
+      />
     </ThemedView>
   );
 }

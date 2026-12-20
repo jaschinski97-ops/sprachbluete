@@ -48,42 +48,53 @@ export function WordSpeakingRunner({
 
   // `tasks` = null: Runde wird geladen; `empty`: Es gibt in dieser Stufe keine Wörter; `notice`: Hinweis zur
   // Wiedergabe (keine Stimme / Fehler), erscheint unter dem Wort.
-  const [tasks, setTasks] = useState<WordSpeakingTask[] | null>(null);
-  const [empty, setEmpty] = useState(false);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [index, setIndex] = useState(0);
-  const [notice, setNotice] = useState<TranslationKey | null>(null);
+  const [round, setRound] = useState(0);
+  const loadKey = `${direction}:${stage ?? ''}:${round}`;
+  const [loaded, setLoaded] = useState<{
+    key: string;
+    tasks: WordSpeakingTask[] | null;
+    empty: boolean;
+    error: string | null;
+  } | null>(null);
+  const [cursor, setCursor] = useState<{ key: string; index: number; notice: TranslationKey | null }>({
+    key: loadKey,
+    index: 0,
+    notice: null,
+  });
   // Laufnummer: Jeder Neustart und jedes Verlassen erhöht sie, damit späte Antworten (Laden, Wiedergabe)
   // einer alten Runde nichts mehr in den State schreiben.
   const generation = useRef(0);
 
+  const isLoaded = loaded?.key === loadKey;
+  const tasks = isLoaded ? loaded.tasks : null;
+  const empty = isLoaded ? loaded.empty : false;
+  const loadError = isLoaded ? loaded.error : null;
+  const index = cursor.key === loadKey ? cursor.index : 0;
+  const notice = cursor.key === loadKey ? cursor.notice : null;
+
   // Neue Runde laden (Start, „Neue Runde“, „Erneut versuchen“).
   const restart = useCallback(() => {
+    setRound((value) => value + 1);
+  }, []);
+
+  // Beim Einhängen und bei Richtungs-/Stufen-/Rundenwechsel laden; beim Verlassen Laufnummer erhöhen und Ton stoppen.
+  useEffect(() => {
     const turn = ++generation.current;
-    setTasks(null);
-    setEmpty(false);
-    setLoadError(null);
-    setIndex(0);
     buildWordSpeakingSession({ direction, stage })
       .then((session) => {
         if (generation.current !== turn) return;
-        if (session.tasks.length === 0) setEmpty(true);
-        else setTasks(session.tasks);
+        if (session.tasks.length === 0) setLoaded({ key: loadKey, tasks: null, empty: true, error: null });
+        else setLoaded({ key: loadKey, tasks: session.tasks, empty: false, error: null });
       })
       .catch((e) => {
         if (generation.current !== turn) return;
-        setLoadError(e instanceof Error ? e.message : String(e));
+        setLoaded({ key: loadKey, tasks: null, empty: false, error: e instanceof Error ? e.message : String(e) });
       });
-  }, [direction, stage]);
-
-  // Beim Einhängen und bei Richtungs-/Stufenwechsel laden; beim Verlassen Laufnummer erhöhen und Ton stoppen.
-  useEffect(() => {
-    restart();
     return () => {
       generation.current += 1;
       void stopPronunciation();
     };
-  }, [restart]);
+  }, [direction, stage, loadKey]);
 
   // Die Musterlösung spielt beim Erscheinen des Worts automatisch — wie in
   // den Auswahlübungen. Wer sie noch einmal hören will, nutzt den Knopf.
@@ -95,17 +106,21 @@ export function WordSpeakingRunner({
       try {
         const request = { text: task.term, language, purpose: 'vocabulary' as const };
         if (!await hasPronunciationClip(request) && await isLanguageAvailable(language) === false) {
-          if (generation.current === turn) setNotice('speaking.noticeNone');
+          if (generation.current === turn) setCursor((prev) => ({ key: loadKey, index: prev.key === loadKey ? prev.index : 0, notice: 'speaking.noticeNone' }));
           return;
         }
         const playback = await playPronunciationWithStatus(request);
         if (generation.current !== turn) return;
-        setNotice(playback.kind === 'unavailable' ? 'speaking.noticeNone' : null);
+        setCursor((prev) => ({
+          key: loadKey,
+          index: prev.key === loadKey ? prev.index : 0,
+          notice: playback.kind === 'unavailable' ? 'speaking.noticeNone' : null,
+        }));
       } catch {
-        if (generation.current === turn) setNotice('speaking.noticeError');
+        if (generation.current === turn) setCursor((prev) => ({ key: loadKey, index: prev.key === loadKey ? prev.index : 0, notice: 'speaking.noticeError' }));
       }
     })();
-  }, [tasks, index, language]);
+  }, [tasks, index, language, loadKey]);
 
   if (loadError) {
     return (
@@ -210,6 +225,7 @@ export function WordSpeakingRunner({
             accessibilityRole="button"
             accessibilityLabel={t('drill.playAgainA11y')}
             onPress={() => {
+              const turn = generation.current;
               void (async () => {
                 try {
                   await playPronunciationWithStatus({
@@ -218,7 +234,9 @@ export function WordSpeakingRunner({
                     purpose: 'vocabulary',
                   });
                 } catch {
-                  setNotice('speaking.noticeError');
+                  if (generation.current === turn) {
+                    setCursor((prev) => ({ key: loadKey, index: prev.key === loadKey ? prev.index : 0, notice: 'speaking.noticeError' }));
+                  }
                 }
               })();
             }}
@@ -236,7 +254,7 @@ export function WordSpeakingRunner({
 
       <ThemedButton
         label={t('speaking.nextWord')}
-        onPress={() => setIndex((value) => value + 1)}
+        onPress={() => setCursor((prev) => ({ key: loadKey, index: (prev.key === loadKey ? prev.index : 0) + 1, notice: null }))}
       />
     </>
   );

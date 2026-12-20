@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { type LayoutChangeEvent, Pressable, StyleSheet, View } from 'react-native';
 import Svg, { Line, Path, Rect, Text as SvgText } from 'react-native-svg';
 
@@ -14,7 +14,7 @@ import { erkennungsLocale } from '@/lib/languages/definitions';
 import type { LanguageCode } from '@/lib/languages/types';
 import { tonfolgeAusRoman } from '@/lib/content/roman-tone';
 import { analyzeToneContour, type F0Frame } from '@/lib/speaking/analysis';
-import { speichereAufnahme } from '@/lib/speaking/eigene-aufnahme';
+import { type GespeicherteAufnahme, speichereAufnahme } from '@/lib/speaking/eigene-aufnahme';
 import type { CapturedPcm } from '@/lib/speaking/microphone-capture';
 import { spracherkennung, type Bereitschaft } from '@/lib/speaking/recognition';
 import { vergleiche, type MelodieUrteil, type TempoUrteil, type TippArt, type VergleichsErgebnis } from '@/lib/speaking/vergleich';
@@ -85,16 +85,42 @@ export function AufnahmeVergleich({
   const theme = useTheme();
   const locale = erkennungsLocale(sprache);
 
-  // Eine Datei für Anhören und Worterkennung; beim nächsten Satz freigegeben.
-  const datei = useMemo(() => {
-    try {
-      return speichereAufnahme(aufnahme);
-    } catch {
-      return null;
-    }
+  const mountedRef = useRef(true);
+  const loadingLangRef = useRef(false);
+  const hoerLaufRef = useRef(0);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      hoerLaufRef.current += 1;
+      void stoppeHoeren();
+    };
+  }, []);
+
+  // Eine Datei für Anhören und Worterkennung; im Effekt statt im Render angelegt und beim Wechsel/Abbau freigegeben.
+  const [dateiState, setDateiState] = useState<{ aufnahme: CapturedPcm; datei: GespeicherteAufnahme | null } | null>(null);
+  const datei = dateiState?.aufnahme === aufnahme ? dateiState.datei : null;
+  useEffect(() => {
+    let aktiv = true;
+    let erstellt: GespeicherteAufnahme | null = null;
+    queueMicrotask(() => {
+      if (!aktiv) return;
+      try {
+        erstellt = speichereAufnahme(aufnahme);
+      } catch {
+        erstellt = null;
+      }
+      if (!aktiv) {
+        erstellt?.freigeben();
+        return;
+      }
+      setDateiState({ aufnahme, datei: erstellt });
+    });
+    return () => {
+      aktiv = false;
+      erstellt?.freigeben();
+    };
   }, [aufnahme]);
-  useEffect(() => () => datei?.freigeben(), [datei]);
-  useEffect(() => () => void stoppeHoeren(), []);
 
   const eigeneKurve = useMemo(() => {
     try {
@@ -105,22 +131,23 @@ export function AufnahmeVergleich({
   }, [aufnahme, frames]);
 
   // Vorbild-Kurve über den Clip, den die Übung auch abspielt.
-  const [vorbild, setVorbild] = useState<Vorbild>('laedt');
+  const vorbildKey = `${sprache}\0${text}`;
+  const [vorbildState, setVorbildState] = useState<{ key: string; value: Exclude<Vorbild, 'laedt'> } | null>(null);
+  const vorbild: Vorbild = kompakt ? 'laedt' : vorbildState?.key === vorbildKey ? vorbildState.value : 'laedt';
   useEffect(() => {
     if (kompakt) return;
     let aktuell = true;
-    setVorbild('laedt');
     void (async () => {
       const clip = await Promise.resolve()
         .then(() => findePronunciationClip({ text, language: sprache, purpose: 'sentence' }))
         .catch(() => null);
       const eintrag = clip?.id ? await vorbildKurve(sprache, clip.id) : null;
-      if (aktuell) setVorbild(eintrag ?? 'ohne');
+      if (aktuell) setVorbildState({ key: vorbildKey, value: eintrag ?? 'ohne' });
     })();
     return () => {
       aktuell = false;
     };
-  }, [text, sprache, kompakt]);
+  }, [text, sprache, kompakt, vorbildKey]);
 
   const silbenRoman = useMemo(() => (sprache === 'th' && roman ? romanSilben(roman) : null), [sprache, roman]);
   const ergebnis: VergleichsErgebnis | null = useMemo(() => {
@@ -132,7 +159,10 @@ export function AufnahmeVergleich({
 
   // Wörter: nur mit Offline-Erkennung auf dem Gerät.
   const naht = useMemo(() => spracherkennung(), []);
-  const [woerter, setWoerter] = useState<Woerter>({ art: naht.erkenneDatei ? 'laeuft' : 'aus' });
+  const [woerter, setWoerter] = useState<{ datei: GespeicherteAufnahme | null; value: Woerter }>({
+    datei: null,
+    value: { art: naht.erkenneDatei ? 'laeuft' : 'aus' },
+  });
   const [nochmalErkennen, setNochmalErkennen] = useState(0);
   useEffect(() => {
     if (!naht.erkenneDatei || !naht.bereitschaft || !datei) return;
@@ -141,13 +171,14 @@ export function AufnahmeVergleich({
       const bereit = await naht.bereitschaft!(locale);
       if (!aktuell) return;
       if (bereit !== 'bereit') {
-        setWoerter({ art: 'sprache', bereitschaft: bereit });
+        setWoerter({ datei, value: { art: 'sprache', bereitschaft: bereit } });
         return;
       }
-      setWoerter({ art: 'laeuft' });
+      setWoerter({ datei, value: { art: 'laeuft' } });
       const varianten = await naht.erkenneDatei!({ uri: datei.uri, language: locale, hinweise: [text] }).catch(() => null);
       if (!aktuell) return;
-      setWoerter(varianten?.length ? { art: 'fertig', befunde: pruefeWoerter(text, varianten, sprache) } : { art: 'nichts' });
+      const befunde = varianten?.length ? pruefeWoerter(text, varianten, sprache) : [];
+      setWoerter({ datei, value: befunde.length ? { art: 'fertig', befunde } : { art: 'nichts' } });
     })();
     return () => {
       aktuell = false;
@@ -156,16 +187,40 @@ export function AufnahmeVergleich({
 
   const [spielt, setSpielt] = useState<HoerArt | null>(null);
   const hoeren = (art: HoerArt) => {
+    const lauf = ++hoerLaufRef.current;
     setSpielt(art);
-    void hoere(art, text, sprache, datei?.uri ?? null).finally(() => setSpielt((jetzt) => (jetzt === art ? null : jetzt)));
+    void hoere(art, text, sprache, datei?.uri ?? null).finally(() => {
+      if (mountedRef.current && hoerLaufRef.current === lauf) setSpielt(null);
+    });
   };
 
   const spracheLaden = async () => {
-    if (!naht.ladeSprache) return;
-    setWoerter({ art: 'sprache', bereitschaft: 'laden-moeglich', laedt: true });
-    await naht.ladeSprache(locale);
-    setNochmalErkennen((n) => n + 1);
+    if (!naht.ladeSprache || loadingLangRef.current) return;
+    loadingLangRef.current = true;
+    const aktiveDatei = datei;
+    setWoerter({ datei: aktiveDatei, value: { art: 'sprache', bereitschaft: 'laden-moeglich', laedt: true } });
+    try {
+      const ok = await naht.ladeSprache(locale);
+      if (!mountedRef.current) return;
+      if (ok) setNochmalErkennen((n) => n + 1);
+      else setWoerter({ datei: aktiveDatei, value: { art: 'sprache', bereitschaft: 'laden-moeglich', laedt: false } });
+    } catch {
+      if (mountedRef.current) {
+        setWoerter({ datei: aktiveDatei, value: { art: 'sprache', bereitschaft: 'laden-moeglich', laedt: false } });
+      }
+    } finally {
+      loadingLangRef.current = false;
+    }
   };
+  const sichtbareWoerter: Woerter = !naht.erkenneDatei
+    ? { art: 'aus' }
+    : dateiState?.aufnahme !== aufnahme
+      ? { art: 'laeuft' }
+      : !datei
+        ? { art: 'nichts' }
+        : woerter.datei === datei
+          ? woerter.value
+          : { art: 'laeuft' };
 
   return (
     <View style={styles.wurzel}>
@@ -226,26 +281,26 @@ export function AufnahmeVergleich({
         </>
       )}
 
-      {woerter.art !== 'aus' && (
+      {sichtbareWoerter.art !== 'aus' && (
         <View style={styles.woerter}>
           <ThemedText type="small" themeColor="textSecondary">{t('vergleich.woerter')}</ThemedText>
-          {woerter.art === 'laeuft' && <ThemedText type="small">{t('vergleich.woerterLaeuft')}</ThemedText>}
-          {woerter.art === 'nichts' && <ThemedText type="small">{t('vergleich.woerterNichts')}</ThemedText>}
-          {woerter.art === 'sprache' && (
+          {sichtbareWoerter.art === 'laeuft' && <ThemedText type="small">{t('vergleich.woerterLaeuft')}</ThemedText>}
+          {sichtbareWoerter.art === 'nichts' && <ThemedText type="small">{t('vergleich.woerterNichts')}</ThemedText>}
+          {sichtbareWoerter.art === 'sprache' && (
             <>
               <ThemedText type="small">{t('vergleich.spracheFehlt', { language: languageName(sprache) })}</ThemedText>
-              {woerter.bereitschaft === 'laden-moeglich' &&
-                (woerter.laedt ? (
+              {sichtbareWoerter.bereitschaft === 'laden-moeglich' &&
+                (sichtbareWoerter.laedt ? (
                   <ThemedText type="small" themeColor="textSecondary">{t('vergleich.spracheLaedt')}</ThemedText>
                 ) : (
                   <ThemedButton label={t('vergleich.spracheLaden')} onPress={() => void spracheLaden()} />
                 ))}
             </>
           )}
-          {woerter.art === 'fertig' && (
+          {sichtbareWoerter.art === 'fertig' && (
             <>
               <View style={styles.chips}>
-                {woerter.befunde.map((befund, i) => (
+                {sichtbareWoerter.befunde.map((befund, i) => (
                   <View
                     key={`${befund.wort}-${i}`}
                     accessible

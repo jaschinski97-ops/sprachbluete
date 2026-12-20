@@ -127,7 +127,7 @@ export function isValidVocabEntry(value: unknown): value is VocabEntry {
   if (d.translations !== undefined && (!d.translations || typeof d.translations !== 'object' || Array.isArray(d.translations) || Object.values(d.translations).some(text => typeof text !== 'string' || !text.trim()))) return false;
   // Beispiel: ganz oder gar nicht.
   const beispiel = [d.exampleTerm, d.exampleRoman, d.exampleGerman].filter((f) => f !== undefined);
-  if (beispiel.length > 0 && beispiel.some((f) => typeof f !== 'string' || !f.trim())) return false;
+  if (beispiel.length > 0 && (beispiel.length !== 3 || beispiel.some((f) => typeof f !== 'string' || !f.trim()))) return false;
   if (d.exampleTranslations !== undefined) {
     const texte = d.exampleTranslations;
     if (!texte || typeof texte !== 'object' || Array.isArray(texte)) return false;
@@ -145,14 +145,16 @@ export function isValidVocabEntry(value: unknown): value is VocabEntry {
     }
   }
   // Sprach-Extras, wenn vorhanden, müssen die richtigen Formen haben.
+  const isObj = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
   const sprache = String(d.language);
   if (sprache === 'de' && d.germanNoun !== undefined) {
-    const n = d.germanNoun as Record<string, unknown>;
-    if (typeof n !== 'object' || !['der', 'die', 'das'].includes(String(n.article))) return false;
+    if (!isObj(d.germanNoun)) return false;
+    const n = d.germanNoun;
+    if (!['der', 'die', 'das'].includes(String(n.article))) return false;
     if (typeof n.plural !== 'string') return false;
   }
-  if (sprache === 'de' && d.germanVerb !== undefined && typeof d.germanVerb !== 'object') return false;
-  if (sprache === 'es' && d.spanishNoun !== undefined && typeof d.spanishNoun !== 'object') return false;
+  if (sprache === 'de' && d.germanVerb !== undefined && !isObj(d.germanVerb)) return false;
+  if (sprache === 'es' && d.spanishNoun !== undefined && !isObj(d.spanishNoun)) return false;
   if (sprache === 'fr' && d.frenchNoun !== undefined) {
     const n = d.frenchNoun as Record<string, unknown>;
     if (typeof n !== 'object' || n === null || !['m', 'f'].includes(String(n.gender))) return false;
@@ -180,11 +182,12 @@ export function isValidVocabEntry(value: unknown): value is VocabEntry {
   }
   if (d.kana !== undefined && typeof d.kana !== 'string') return false;
   if (sprache === 'es' && d.spanishVerb !== undefined) {
-    const v = d.spanishVerb as Record<string, unknown>;
-    if (typeof v !== 'object' || !['ar', 'er', 'ir'].includes(String(v.conjugation))) return false;
+    if (!isObj(d.spanishVerb)) return false;
+    const v = d.spanishVerb;
+    if (!['ar', 'er', 'ir'].includes(String(v.conjugation))) return false;
     if (typeof v.irregular !== 'boolean') return false;
   }
-  if (sprache === 'en' && d.englishVerb !== undefined && typeof d.englishVerb !== 'object') return false;
+  if (sprache === 'en' && d.englishVerb !== undefined && !isObj(d.englishVerb)) return false;
   return true;
 }
 

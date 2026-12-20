@@ -81,6 +81,57 @@ describe('activate and read active pack', () => {
     mock.__seedFile(`file:///mock-doc/packs/${LANG}/active.json`, JSON.stringify({ language: LANG, version: 5, activatedAt: 'x' }));
     expect(await activePack(LANG)).toBeNull();
   });
+
+  test('P-8: writes active.json atomically via active.json.tmp and move({ overwrite: true })', async () => {
+    seedPack(LANG, 1);
+    seedPack(LANG, 2);
+    const moveSpy = jest.spyOn(mock.File.prototype, 'move');
+
+    await activatePack(LANG, 1);
+    await activatePack(LANG, 2);
+
+    expect(moveSpy).toHaveBeenCalledTimes(2);
+    expect(moveSpy.mock.calls[1]?.[1]).toEqual({ overwrite: true });
+    moveSpy.mockRestore();
+
+    expect((await activePack(LANG))?.version).toBe(2);
+    expect(mock.__fileAt(`file:///mock-doc/packs/${LANG}/active.json.tmp`)).toBeUndefined();
+  });
+
+  test('P-8: keeps previous active.json and removes .tmp when write or move fails', async () => {
+    seedPack(LANG, 1);
+    seedPack(LANG, 2);
+    await activatePack(LANG, 1);
+    const original = mock.__fileAt(`file:///mock-doc/packs/${LANG}/active.json`);
+
+    const origWrite = mock.File.prototype.write;
+    const writeSpy = jest.spyOn(mock.File.prototype, 'write').mockImplementation(function (this: { uri: string }, content: string | Uint8Array) {
+      if (this.uri.endsWith('/active.json.tmp')) throw new Error('write failed');
+      return origWrite.call(this, content);
+    });
+    try {
+      await expect(activatePack(LANG, 2)).rejects.toThrow('write failed');
+    } finally {
+      writeSpy.mockRestore();
+    }
+    expect(mock.__fileAt(`file:///mock-doc/packs/${LANG}/active.json`)).toEqual(original);
+    expect(mock.__fileAt(`file:///mock-doc/packs/${LANG}/active.json.tmp`)).toBeUndefined();
+    expect((await activePack(LANG))?.version).toBe(1);
+
+    const origMove = mock.File.prototype.move;
+    const moveSpy = jest.spyOn(mock.File.prototype, 'move').mockImplementation(async function (this: { uri: string }, dest: import('./packs-test-fs').MockFile | import('./packs-test-fs').MockDirectory, options?: { overwrite?: boolean }) {
+      if (this.uri.endsWith('/active.json.tmp')) throw new Error('move failed');
+      return origMove.call(this, dest, options);
+    });
+    try {
+      await expect(activatePack(LANG, 2)).rejects.toThrow('move failed');
+    } finally {
+      moveSpy.mockRestore();
+    }
+    expect(mock.__fileAt(`file:///mock-doc/packs/${LANG}/active.json`)).toEqual(original);
+    expect(mock.__fileAt(`file:///mock-doc/packs/${LANG}/active.json.tmp`)).toBeUndefined();
+    expect((await activePack(LANG))?.version).toBe(1);
+  });
 });
 
 describe('remove and prune', () => {

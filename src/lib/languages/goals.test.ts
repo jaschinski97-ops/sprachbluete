@@ -4,6 +4,7 @@ import { VOCABULARY_EN, VOCABULARY_ES, VOCABULARY_TH } from '@/test-fixtures/leg
 import { UI_LANGUAGES } from '@/lib/i18n/types';
 
 import {
+  defaultGoalDirection,
   directionForBridge,
   goalEndonym,
   goalLanguage,
@@ -11,6 +12,7 @@ import {
   zieleFuerBruecke,
   zielFuerDirection,
 } from './goals';
+import * as released from './released';
 import {
   contentDirectionOf,
   isDeAnchored,
@@ -124,6 +126,21 @@ describe('Gemerkte Ziele beim Wechsel der App-Sprache', () => {
     // Deutsch lernen auf deutscher Oberfläche gibt es nicht (Nutzerentscheidung 19.09.).
     expect(directionForBridge('de', 'th_to_de')).toBe('de_to_th');
     expect(directionForBridge('en', 'de_to_en')).toBe('en_to_th');
+  });
+
+  it('I-11: stuerzt bei leerer Zielliste weder in directionForBridge noch in defaultGoalDirection ab', () => {
+    const spy = jest.spyOn(released, 'isReleasedLearningLanguage').mockReturnValue(false);
+    try {
+      expect(zieleFuerBruecke('de')).toEqual([]);
+      const dir1 = directionForBridge('de', 'th_to_de');
+      const dir2 = defaultGoalDirection('de', null);
+      expect(isPairDirection(dir1)).toBe(true);
+      expect(targetLanguageOf(dir1)).not.toBe('de');
+      expect(isPairDirection(dir2)).toBe(true);
+      expect(targetLanguageOf(dir2)).not.toBe('de');
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
 

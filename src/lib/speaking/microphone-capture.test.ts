@@ -48,14 +48,14 @@ describe('fluechtige Mikrofonaufnahme', () => {
     if (!Array.isArray(plugin)) throw new Error('expo-audio-Plugin fehlt.');
     const options = plugin[1] as Record<string, unknown>;
 
-    expect(options.recordAudioAndroid).toBe(true);
+    expect(options.recordAudioAndroid).toBeUndefined();
     expect(options.microphonePermission).toMatch(/only for the speaking exercises/);
     expect(options.microphonePermission).toMatch(/stays on this device/);
     expect(options.enableBackgroundRecording).toBe(false);
     expect(options.enableBackgroundPlayback).toBe(false);
   });
 
-  it('erklaert die Mikrofonfreigabe in den Lernsprachen, ohne App-Namen', () => {
+  it('erklaert die Mikrofonfreigabe in allen App-Sprachen, ohne alten App-Namen', () => {
     const plugin = appConfig.expo.plugins.find(
       (candidate) => Array.isArray(candidate) && candidate[0] === 'expo-audio'
     );
@@ -63,7 +63,7 @@ describe('fluechtige Mikrofonaufnahme', () => {
     const base = (plugin[1] as Record<string, unknown>).microphonePermission;
     const locales = appConfig.expo.locales as Record<string, { ios: { NSMicrophoneUsageDescription: string } }>;
 
-    expect(Object.keys(locales).sort()).toEqual(['de', 'en', 'es', 'th']);
+    expect(Object.keys(locales).sort()).toEqual(['ar', 'bn', 'de', 'en', 'es', 'fr', 'hi', 'it', 'ja', 'pt', 'th', 'zh']);
     expect(locales.en.ios.NSMicrophoneUsageDescription).toBe(base);
     expect(locales.de.ios.NSMicrophoneUsageDescription).toMatch(/bleibt auf diesem Gerät/);
     for (const text of [base, ...Object.values(locales).map((locale) => locale.ios.NSMicrophoneUsageDescription)]) {

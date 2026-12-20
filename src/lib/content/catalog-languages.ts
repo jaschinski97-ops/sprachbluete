@@ -50,6 +50,16 @@ export function setCatalogSource(next: CatalogSource): void {
 }
 
 const pending = new Map<LanguageCode, Promise<void>>();
+/** Monotone Ladungs-Nummern je Sprache: veraltete Antworten nach Timeout/Eviction schreiben nicht mehr. */
+const loadGenerations = new Map<LanguageCode, number>();
+let uiGeneration = 0;
+function nextGeneration(language: LanguageCode): number {
+  const next = (loadGenerations.get(language) ?? 0) + 1;
+  loadGenerations.set(language, next);
+  return next;
+}
+const isCurrentGeneration = (language: LanguageCode, generation: number): boolean =>
+  loadGenerations.get(language) === generation;
 /** Je geladener Sprache: Dokumente mit Übersetzungen nach Art und ID, und welche Teile schon drin sind. */
 type LoadedTexts = {
   documents: Map<string, { translations?: Record<string, unknown>; exampleTranslations?: Record<string, unknown> }>;
@@ -139,12 +149,13 @@ function mergePart(target: LoadedTexts, part: TranslationPartFile): void {
   target.parts.add(part.ui as UiLanguage);
 }
 
-async function readLanguage(language: LanguageCode): Promise<void> {
-  const uis = uiParts(activeUi);
+async function readLanguage(language: LanguageCode, generation: number, ui: UiLanguage): Promise<void> {
+  const uis = uiParts(ui);
   const [base, ...parts] = await Promise.all([
     readJson<LanguageCatalogFile>(language, source.files[language]?.base, language, (file) => catalogFileProblem(file, language)),
-    ...uis.map((ui) => readPart(language, ui)),
+    ...uis.map((code) => readPart(language, code)),
   ]);
+  if (!isCurrentGeneration(language, generation)) return;
   const entries = [...base.file.entries, ...base.file.audio.map(audioEntryFromRow)];
   const loaded: LoadedTexts = { documents: new Map(), parts: new Set() };
   for (const entry of entries) {
@@ -172,7 +183,16 @@ function loadLanguage(language: LanguageCode): Promise<void> {
   if (isLanguageLoaded(language)) return Promise.resolve();
   let running = pending.get(language);
   if (!running) {
-    running = withTimeout(readLanguage(language), language).finally(() => pending.delete(language));
+    const generation = nextGeneration(language);
+    const ui = activeUi;
+    running = withTimeout(readLanguage(language, generation, ui), language)
+      .catch((error: unknown) => {
+        if (isCurrentGeneration(language, generation)) nextGeneration(language);
+        throw error;
+      })
+      .finally(() => {
+        if (pending.get(language) === running) pending.delete(language);
+      });
     pending.set(language, running);
   }
   return running;
@@ -195,6 +215,7 @@ function evictUnused(requested: readonly LanguageCode[] = []): void {
     if ((holds.get(code) ?? 0) > 0 || pending.has(code) || requested.includes(code)) continue;
     removeLanguage(code);
     texts.delete(code);
+    nextGeneration(code);
     count -= 1;
     console.log(`[catalog] ${code}: entladen`);
   }
@@ -229,21 +250,63 @@ export function holdLanguages(languages: readonly LanguageCode[]): () => void {
  * nachgeladen. Der I18nProvider schaltet erst danach um, so sieht kein
  * Bildschirm die neue Sprache ohne ihre Bedeutungen.
  */
+const MAX_UI_SYNC_ROUNDS = 10;
+
 export async function setCatalogUiLanguage(ui: UiLanguage): Promise<void> {
-  activeUi = ui;
-  if (!isSplitCatalog()) return;
-  // Eine Ladung, die noch mit der alten App-Sprache begann, wird unten ergänzt.
-  await Promise.allSettled([...pending.values()]);
+  if (!isSplitCatalog()) {
+    activeUi = ui;
+    return;
+  }
+  const myUiGen = ++uiGeneration;
   const started = Date.now();
+  const needed = uiParts(ui);
+  const updates = new Map<LanguageCode, { loaded: LoadedTexts; langGen: number; parts: Parsed<TranslationPartFile>[] }>();
+  let settled = false;
+  for (let round = 0; round < MAX_UI_SYNC_ROUNDS; round += 1) {
+    // Eine Ladung, die noch mit der alten App-Sprache begann, wird unten ergänzt.
+    if (pending.size > 0) {
+      await Promise.allSettled([...pending.values()]);
+      if (myUiGen !== uiGeneration) return;
+      continue;
+    }
+    const toFetch: { language: LanguageCode; loaded: LoadedTexts; langGen: number; missing: UiLanguage[] }[] = [];
+    for (const language of loadedLanguages()) {
+      const loaded = texts.get(language);
+      if (!loaded) continue;
+      const langGen = loadGenerations.get(language) ?? 0;
+      const cached = updates.get(language);
+      const validCached = cached && cached.loaded === loaded && cached.langGen === langGen ? cached : null;
+      const missing = needed.filter(
+        (code) => !loaded.parts.has(code) && !validCached?.parts.some((part) => part.file.ui === code)
+      );
+      if (missing.length > 0) toFetch.push({ language, loaded, langGen, missing });
+    }
+    if (toFetch.length === 0) {
+      settled = true;
+      break;
+    }
+    await Promise.all(toFetch.map(async ({ language, loaded, langGen, missing }) => {
+      const parts = await withTimeout(Promise.all(missing.map((code) => readPart(language, code))), language);
+      const existing = updates.get(language);
+      const mergedParts = existing && existing.loaded === loaded && existing.langGen === langGen
+        ? [...existing.parts, ...parts]
+        : parts;
+      updates.set(language, { loaded, langGen, parts: mergedParts });
+    }));
+    if (myUiGen !== uiGeneration) return;
+  }
+  if (!settled) {
+    const first = pending.keys().next().value ?? loadedLanguages()[0] ?? 'en';
+    throw new CatalogLoadError(first, `App-Sprache ${ui} konnte wegen paralleler Sprachladungen nicht abgeschlossen werden.`);
+  }
+  if (myUiGen !== uiGeneration) return;
   let merged = 0;
-  await Promise.all(loadedLanguages().map(async (language) => {
-    const loaded = texts.get(language);
-    if (!loaded) return;
-    const missing = uiParts(ui).filter((code) => !loaded.parts.has(code));
-    const parts = await withTimeout(Promise.all(missing.map((code) => readPart(language, code))), language);
+  for (const [language, { loaded, langGen, parts }] of updates) {
+    if ((loadGenerations.get(language) ?? 0) !== langGen || texts.get(language) !== loaded) continue;
     for (const part of parts) mergePart(loaded, part.file);
     merged += parts.length;
-  }));
+  }
+  activeUi = ui;
   if (merged > 0) {
     refreshCatalog();
     console.log(`[catalog] App-Sprache ${ui}: ${merged} Teile in ${Date.now() - started} ms`);

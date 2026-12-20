@@ -48,6 +48,8 @@ export async function startAutomaticDelivery(
   let count = 0;
   let failure: unknown;
   let finalized = false;
+  let liveEntries: ContentEntry[] | null = null;
+  let liveIndex = new Map<string, number>();
   // Einzelne Einträge, die der Helper abgelehnt hat — sie stoppen den Lauf nicht.
   const rejected: { id: string; reason: string }[] = [];
   const heartbeat = setInterval(() => {
@@ -63,7 +65,24 @@ export async function startAutomaticDelivery(
         if (failure) throw failure;
         pending = studioRequest<ContentEntry>('/delivery/item', { token, kind, document, base64 }).then(entry => {
           const catalog = currentCatalog();
-          setLiveCatalog({ ...catalog, entries: [...catalog.entries.filter(item => item.kind !== entry.kind || item.id !== entry.id), entry] });
+          if (catalog.entries !== liveEntries) {
+            liveEntries = [...catalog.entries];
+            liveIndex = new Map();
+            for (let i = 0; i < liveEntries.length; i += 1) {
+              const item = liveEntries[i];
+              const key = `${item.kind}:${item.id}`;
+              if (!liveIndex.has(key)) liveIndex.set(key, i);
+            }
+          }
+          const key = `${entry.kind}:${entry.id}`;
+          const existing = liveIndex.get(key);
+          if (existing !== undefined) {
+            liveEntries[existing] = entry;
+          } else {
+            liveIndex.set(key, liveEntries.length);
+            liveEntries.push(entry);
+          }
+          setLiveCatalog({ ...catalog, entries: liveEntries });
           invalidateClipIndex(); count += 1; onDelivered?.(count);
         }, (error: Error & { abgelehnt?: boolean }) => {
           if (!error.abgelehnt) throw error;
@@ -81,6 +100,8 @@ export async function startAutomaticDelivery(
     async finish() {
       clearInterval(heartbeat);
       try { await handoff; await pending; } catch (error) { failure = error; }
+      liveEntries = null;
+      liveIndex.clear();
       if (!finalized) {
         await studioRequest('/delivery/finish', { token });
         finalized = true;
@@ -122,11 +143,11 @@ export async function deleteContent(
   id: string,
   where: 'stage' | 'catalog'
 ): Promise<boolean> {
-  const removed = await studioRequest<boolean>(
+  const removed = await studioRequest<unknown>(
     where === 'stage' ? '/stage/delete' : '/catalog/delete',
     { kind, id }
   );
-  return removed === true;
+  return removed !== null && removed !== undefined && removed !== false;
 }
 export async function studioRequest<T>(path: string, data?: unknown): Promise<T> {
   if (!isContentDeveloper()) throw new Error('Inhaltsstudio nur lokal im Entwicklerbetrieb.');
@@ -136,11 +157,30 @@ export async function studioRequest<T>(path: string, data?: unknown): Promise<T>
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
     });
   } catch { throw new Error('Lokales Inhaltsstudio nicht erreichbar. Im Repo „npm run content:studio“ starten.'); }
-  const result = await response.json();
+  let result: unknown;
+  if (typeof response.text === 'function') {
+    const raw = await response.text();
+    if (!raw.trim()) {
+      result = {};
+    } else {
+      try {
+        result = JSON.parse(raw);
+      } catch {
+        if (response.ok) throw new Error('Ungültige JSON-Antwort vom Inhaltsstudio.');
+        result = { error: raw.trim() };
+      }
+    }
+  } else {
+    result = await response.json();
+  }
   if (!response.ok) {
-    const error = new Error(result.error ?? 'Inhaltsexport fehlgeschlagen.') as Error & { abgelehnt?: boolean };
+    const payload = result && typeof result === 'object' ? (result as Record<string, unknown>) : {};
+    const message = typeof payload.error === 'string' && payload.error
+      ? payload.error
+      : `Inhaltsexport fehlgeschlagen${response.status ? ` (HTTP ${response.status})` : ''}.`;
+    const error = new Error(message) as Error & { abgelehnt?: boolean };
     // 422 = nur dieser Eintrag fiel durch die Prüfung des Helpers.
-    if (response.status === 422 || result.abgelehnt) error.abgelehnt = true;
+    if (response.status === 422 || payload.abgelehnt) error.abgelehnt = true;
     throw error;
   }
   if (path === '/state') setLiveCatalog((result as StudioState).shipped);

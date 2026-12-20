@@ -55,8 +55,11 @@ export type GenerationClient = {
 };
 
 function systemPrompt(): string {
+  const sprachen = Object.values(LEARNING_LANGUAGES).map((sprache) => sprache.label);
+  const letzte = sprachen.pop();
+  const liste = letzte ? `${sprachen.join(', ')} und ${letzte}` : '';
   return [
-    'Du erstellst Lernmaterial für eine Sprachlern-App für Thai, Englisch, Spanisch und Deutsch.',
+    `Du erstellst Lernmaterial für eine Sprachlern-App für ${liste}.`,
     'Du antwortest ausschließlich mit einem einzigen JSON-Objekt, ohne',
     'Markdown-Codeblock, ohne Vor- oder Nachtext.',
   ].join(' ');

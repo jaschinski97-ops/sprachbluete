@@ -25,6 +25,8 @@
 import { Platform } from 'react-native';
 
 import type { TranslationKey } from '@/lib/i18n/keys';
+import { ohneWortabstand } from '@/lib/languages/definitions';
+import { isLanguageCode } from '@/lib/languages/types';
 
 /** Warum nichts erkannt wurde — die Runner zeigen dazu einen Satz. */
 export type ErkennungsFehler = 'nicht-erlaubt' | 'kein-netz' | 'nichts' | 'sprache-fehlt';
@@ -205,25 +207,35 @@ function geraeteModul(): Modul | null {
   }
 }
 
-/** Ist ein Gebietsschema in der Liste? „th-TH“ passt auch zu „th_TH“ und „th“. */
+/** Ist ein Gebietsschema in der Liste? „th-TH“ passt zu „th_TH“ und „th“, aber nicht zu „th-XX“ / „zh-TW“↔„zh-CN“. */
 export function enthaeltSprache(liste: readonly string[] | undefined, locale: string): boolean {
   if (!liste?.length) return false;
-  const ziel = locale.toLowerCase().replace('_', '-');
+  const ziel = locale.toLowerCase().replace(/_/g, '-');
   const basis = ziel.split('-')[0];
   return liste.some((eintrag) => {
-    const e = eintrag.toLowerCase().replace('_', '-');
-    return e === ziel || e === basis || e.split('-')[0] === basis;
+    const e = eintrag.toLowerCase().replace(/_/g, '-');
+    return e === ziel || e === basis || (ziel === basis && e.split('-')[0] === basis);
   });
 }
 
 /** Kurze Antworten (ein, zwei Wörter) brauchen beim Erkenner andere Einstellungen. */
-function istKurz(hinweise?: string[]): boolean {
-  const ziel = hinweise?.[0] ?? '';
-  return ziel.length > 0 && (ziel.trim().split(/\s+/).length <= 2 && ziel.length <= 16);
+export function istKurz(language: string, hinweise?: string[]): boolean {
+  const ziel = (hinweise?.[0] ?? '').trim();
+  if (!ziel) return false;
+  const basis = language.toLowerCase().split(/[-_]/)[0];
+  if (isLanguageCode(basis) && ohneWortabstand(basis)) {
+    return [...ziel].length <= 6;
+  }
+  return ziel.split(/\s+/).length <= 2 && ziel.length <= 16;
 }
+
+const ABBRUCH_WARTEZEIT_MS = 300;
 
 function geraeteNaht(modul: Modul): ErkennungsNaht {
   const { ExpoSpeechRecognitionModule: erkenner, AudioEncodingAndroid } = modul;
+  let laufGeneration = 0;
+  let laufQueue: Promise<void> = Promise.resolve();
+  let aktiverAbbruch: (() => void) | null = null;
 
   const bereitschaft = async (language: string): Promise<Bereitschaft> => {
     try {
@@ -236,21 +248,30 @@ function geraeteNaht(modul: Modul): ErkennungsNaht {
     }
   };
 
-  /** Ein Durchlauf: Ereignisse sammeln bis „end“, dann alle Varianten liefern. */
-  const lauf = (
+  /** Startet einen einzelnen Erkennungsdurchlauf auf dem globalen Listener-Singleton. */
+  const starteLauf = (
     optionen: Parameters<Modul['ExpoSpeechRecognitionModule']['start']>[0],
-    rueckmeldung: { onHoeren?: (hoert: boolean) => void; onFehler?: (grund: ErkennungsFehler) => void }
+    rueckmeldung: { onHoeren?: (hoert: boolean) => void; onFehler?: (grund: ErkennungsFehler) => void },
+    meineGen: number
   ): Promise<string[] | null> =>
     new Promise((resolve) => {
+      if (meineGen !== laufGeneration) {
+        rueckmeldung.onHoeren?.(false);
+        resolve(null);
+        return;
+      }
       const varianten: string[] = [];
       let fehler: ErkennungsFehler | null = null;
       let fertig = false;
+      let abgebrochen = false;
+      let abbruchUhr: ReturnType<typeof setTimeout> | null = null;
       const abos = [
         erkenner.addListener('result', (event) => {
-          if (!event.isFinal) return;
+          if (abgebrochen || !event.isFinal) return;
           for (const ergebnis of event.results) if (ergebnis.transcript) varianten.push(ergebnis.transcript);
         }),
         erkenner.addListener('error', (event) => {
+          if (abgebrochen) return;
           fehler = erkennungsFehlerAus(event.error);
         }),
         erkenner.addListener('end', () => ende()),
@@ -261,17 +282,35 @@ function geraeteNaht(modul: Modul): ErkennungsNaht {
         } catch {}
         ende();
       }, 30_000);
+      function abbrechen() {
+        if (fertig || abgebrochen) return;
+        abgebrochen = true;
+        try {
+          erkenner.abort();
+        } catch {
+          ende();
+          return;
+        }
+        // Kurz auf das native `end`-Ereignis warten, damit es den nächsten Lauf nicht beendet.
+        if (!fertig) abbruchUhr = setTimeout(ende, ABBRUCH_WARTEZEIT_MS);
+      }
       function ende() {
         if (fertig) return;
         fertig = true;
         clearTimeout(uhr);
+        if (abbruchUhr !== null) {
+          clearTimeout(abbruchUhr);
+          abbruchUhr = null;
+        }
+        if (aktiverAbbruch === abbrechen) aktiverAbbruch = null;
         for (const abo of abos) abo.remove();
         rueckmeldung.onHoeren?.(false);
-        if (!varianten.length) {
-          rueckmeldung.onFehler?.(fehler ?? 'nichts');
+        if (abgebrochen || !varianten.length) {
+          if (!abgebrochen) rueckmeldung.onFehler?.(fehler ?? 'nichts');
           resolve(null);
         } else resolve(varianten);
       }
+      aktiverAbbruch = abbrechen;
       try {
         rueckmeldung.onHoeren?.(true);
         erkenner.start(optionen);
@@ -280,6 +319,27 @@ function geraeteNaht(modul: Modul): ErkennungsNaht {
         ende();
       }
     });
+
+  /** Serialisiert alle Durchläufe: bricht den vorherigen ab und reiht den neuen sauber dahinter ein. */
+  const lauf = (
+    optionen: Parameters<Modul['ExpoSpeechRecognitionModule']['start']>[0],
+    rueckmeldung: { onHoeren?: (hoert: boolean) => void; onFehler?: (grund: ErkennungsFehler) => void },
+    meineGen: number
+  ): Promise<string[] | null> => {
+    aktiverAbbruch?.();
+    const ergebnis = laufQueue.then(() => {
+      if (meineGen !== laufGeneration) {
+        rueckmeldung.onHoeren?.(false);
+        return null;
+      }
+      return starteLauf(optionen, rueckmeldung, meineGen);
+    });
+    laufQueue = ergebnis.then(
+      () => undefined,
+      () => undefined
+    );
+    return ergebnis;
+  };
 
   const vorbereiten = async (
     language: string,
@@ -306,7 +366,7 @@ function geraeteNaht(modul: Modul): ErkennungsNaht {
     addsPunctuation: false,
     ...(hinweise?.length ? { contextualStrings: hinweise.slice(0, 5) } : {}),
     // Einzelwörter: so empfiehlt es expo-speech-recognition (sonst oft kein Ergebnis).
-    ...(istKurz(hinweise)
+    ...(istKurz(language, hinweise)
       ? { iosTaskHint: 'confirmation' as const, androidIntentOptions: { EXTRA_LANGUAGE_MODEL: 'web_search' as const } }
       : {}),
   });
@@ -325,15 +385,24 @@ function geraeteNaht(modul: Modul): ErkennungsNaht {
       }
     },
     async erkennen({ language, onHoeren, onFehler, hinweise }) {
-      if (!(await vorbereiten(language, onFehler))) return null;
-      const varianten = await lauf(gemeinsam(language, hinweise), { onHoeren, onFehler });
+      const meineGen = ++laufGeneration;
+      aktiverAbbruch?.();
+      if (!(await vorbereiten(language, (grund) => {
+        if (meineGen === laufGeneration) onFehler?.(grund);
+      }))) return null;
+      if (meineGen !== laufGeneration) return null;
+      const varianten = await lauf(gemeinsam(language, hinweise), { onHoeren, onFehler }, meineGen);
+      if (meineGen !== laufGeneration) return null;
       return varianten ? besteVariante(varianten, hinweise) : null;
     },
     async erkenneDatei({ uri, language, hinweise }) {
+      const meineGen = ++laufGeneration;
+      aktiverAbbruch?.();
       // iOS verlangt die Spracherkennungs-Erlaubnis auch für Dateien.
       const erlaubnis = await erkenner.requestPermissionsAsync().catch(() => null);
-      if (!erlaubnis?.granted) return null;
+      if (meineGen !== laufGeneration || !erlaubnis?.granted) return null;
       if ((await bereitschaft(language)) !== 'bereit') return null;
+      if (meineGen !== laufGeneration) return null;
       return lauf(
         {
           ...gemeinsam(language, hinweise),
@@ -344,7 +413,8 @@ function geraeteNaht(modul: Modul): ErkennungsNaht {
             sampleRate: 16_000,
           },
         },
-        {}
+        {},
+        meineGen
       );
     },
   };

@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
 
 import type { MicrophoneCaptureController } from '@/lib/speaking/microphone-capture';
@@ -22,7 +23,7 @@ class FakeScriptProcessor extends FakeNode {
 class FakeAudioContext {
   sampleRate = 16_000;
   destination = new FakeNode();
-  audioWorklet = undefined;
+  audioWorklet: { addModule: jest.Mock } | undefined = undefined;
 
   resume = jest.fn(async () => {});
   close = mockContextClose;
@@ -35,7 +36,10 @@ class FakeAudioContext {
 }
 
 function Harness() {
-  current = useMicrophoneCapture({ maxDurationMs: 4_000 });
+  const value = useMicrophoneCapture({ maxDurationMs: 4_000 });
+  useEffect(() => {
+    current = value;
+  });
   return null;
 }
 
@@ -133,5 +137,110 @@ describe('Web-Mikrofon-Lebenszyklus', () => {
     await act(async () => {
       renderer.unmount();
     });
+  });
+
+  it('S-7: ein nach Abbruch aufgeloestes createWorkletNode ueberschreibt den neuen Stream nicht', async () => {
+    let resolveAddModule!: () => void;
+    const track1Stop = jest.fn();
+    const track2Stop = jest.fn();
+    const ctx1Close = jest.fn(async () => {});
+    const ctx2Close = jest.fn(async () => {});
+    const createdContexts: { close: jest.Mock; audioWorklet?: { addModule: jest.Mock } }[] = [];
+
+    class WorkletAudioContext extends FakeAudioContext {
+      constructor() {
+        super();
+        const index = createdContexts.length;
+        this.close = index === 0 ? ctx1Close : ctx2Close;
+        this.audioWorklet =
+          index === 0
+            ? {
+                addModule: jest.fn(
+                  () =>
+                    new Promise<void>((resolve) => {
+                      resolveAddModule = resolve;
+                    })
+                ),
+              }
+            : undefined;
+        createdContexts.push(this);
+      }
+    }
+
+    class FakeWorkletNode extends FakeNode {
+      port = { onmessage: null as ((event: MessageEvent) => void) | null };
+    }
+
+    const urlDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'URL');
+    const workletDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'AudioWorkletNode');
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: { AudioContext: WorkletAudioContext },
+    });
+    Object.defineProperty(globalThis, 'AudioWorkletNode', {
+      configurable: true,
+      value: FakeWorkletNode,
+    });
+    Object.defineProperty(globalThis, 'URL', {
+      configurable: true,
+      value: {
+        createObjectURL: jest.fn(() => 'blob:mock'),
+        revokeObjectURL: jest.fn(),
+      },
+    });
+    mockGetUserMedia
+      .mockResolvedValueOnce({ getTracks: () => [{ stop: track1Stop }] })
+      .mockResolvedValueOnce({ getTracks: () => [{ stop: track2Stop }] });
+
+    try {
+      let renderer!: TestRenderer.ReactTestRenderer;
+      await act(async () => {
+        renderer = TestRenderer.create(<Harness />);
+      });
+
+      let firstPromise!: Promise<boolean>;
+      await act(async () => {
+        firstPromise = controller().start();
+        await Promise.resolve();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(typeof resolveAddModule).toBe('function');
+
+      await act(async () => {
+        controller().cancel();
+        expect(await controller().start()).toBe(true);
+      });
+      expect(controller().isRecording).toBe(true);
+
+      // Erst jetzt löst das alte Worklet auf: es darf Lauf 2 nicht ersetzen/stoppen.
+      let firstResult = true;
+      await act(async () => {
+        resolveAddModule();
+        firstResult = await firstPromise;
+      });
+      expect(firstResult).toBe(false);
+      expect(track1Stop).toHaveBeenCalledTimes(1);
+      expect(ctx1Close).toHaveBeenCalledTimes(1);
+      expect(track2Stop).not.toHaveBeenCalled();
+      expect(ctx2Close).not.toHaveBeenCalled();
+      expect(controller().isRecording).toBe(true);
+
+      // Stoppen beendet weiterhin genau den zweiten Stream.
+      await act(async () => {
+        await controller().stop();
+      });
+      expect(track2Stop).toHaveBeenCalledTimes(1);
+      expect(ctx2Close).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        renderer.unmount();
+      });
+    } finally {
+      if (urlDescriptor) Object.defineProperty(globalThis, 'URL', urlDescriptor);
+      else delete (globalThis as { URL?: unknown }).URL;
+      if (workletDescriptor) Object.defineProperty(globalThis, 'AudioWorkletNode', workletDescriptor);
+      else delete (globalThis as { AudioWorkletNode?: unknown }).AudioWorkletNode;
+    }
   });
 });

@@ -61,6 +61,13 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+function isSafeManifestPath(path: unknown): path is string {
+  if (typeof path !== 'string' || path.length === 0) return false;
+  if (path.startsWith('/') || path.endsWith('/') || path.includes('\\') || path.includes('..')) return false;
+  if (!/^[a-z0-9_\-./]+$/i.test(path)) return false;
+  return path.split('/').every((segment) => segment.length > 0 && segment !== '.' && segment !== '..');
+}
+
 /** Strikte Pruefung ohne Vertrauen in die Quelle. Gibt das Fehlerproblem oder null zurueck. */
 export function manifestProblem(value: unknown): string | null {
   if (!isPlainObject(value)) return 'Manifest ist kein Objekt.';
@@ -82,16 +89,17 @@ export function manifestProblem(value: unknown): string | null {
   let lastPath = '';
   for (const file of value.files) {
     if (!isPlainObject(file)) return 'Eintrag in files ist kein Objekt.';
-    if (typeof file.path !== 'string' || !/^[a-z0-9_\-./]+$/i.test(file.path) || file.path.includes('..')) {
-      return `Unzulaessiger Dateipfad: ${JSON.stringify(file.path)}`;
+    const path = file.path;
+    if (!isSafeManifestPath(path)) {
+      return `Unzulaessiger Dateipfad: ${JSON.stringify(path)}`;
     }
-    if (file.path <= lastPath) return `files ist nicht aufsteigend sortiert bei ${file.path}`;
-    lastPath = file.path;
+    if (path <= lastPath) return `files ist nicht aufsteigend sortiert bei ${path}`;
+    lastPath = path;
     if (typeof file.sha256 !== 'string' || !SHA256_PATTERN.test(file.sha256)) {
-      return `Ungueltige sha256 bei ${file.path}`;
+      return `Ungueltige sha256 bei ${path}`;
     }
     if (!Number.isInteger(file.bytes) || (file.bytes as number) < 0) {
-      return `Ungueltige Bytezahl bei ${file.path}`;
+      return `Ungueltige Bytezahl bei ${path}`;
     }
     bytes += file.bytes as number;
   }

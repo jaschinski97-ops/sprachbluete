@@ -229,6 +229,29 @@ describe('Lateinische Sprachen — case-folding, Akzente, Schwellen', () => {
     expect(score.baseScore).toBe(80);
     expect(score.passed).toBe(false);
   });
+
+  it('normalisiert NFD- und NFC-Eingaben identisch (L-2)', () => {
+    expect(scoreDictation('ich mo\u0308chte Kaffee', 'Ich möchte Kaffee.', de).exact).toBe(true);
+    expect(scoreDictation('hablo\u0301 con madre', 'habló con madre', es).exact).toBe(true);
+    expect(scoreDictation('ก\u0E48\u0E38', 'ก\u0E38\u0E48', th).exact).toBe(true);
+  });
+
+  it('behält Leerzeichen zwischen lateinischen Wort-Tokens im Diff ohne Leerzeichen vor Satzzeichen (L-4)', () => {
+    const exact = scoreDictation('ich mag Kaffee', 'Ich mag Kaffee.', de);
+    expect(exact.diff.filter((token) => token.status !== 'extra').map((token) => token.text).join('')).toBe('Ich mag Kaffee.');
+
+    const typo = scoreDictation('das essen ist gut', 'Das Essen ist gut.', de);
+    expect(typo.diff.filter((token) => token.status !== 'extra').map((token) => token.text).join('')).toBe('Das Essen ist gut.');
+
+    const missing = scoreDictation('ich esse schweinefleisch', 'Ich esse kein Schweinefleisch.', de);
+    expect(missing.diff.filter((token) => token.status !== 'extra').map((token) => token.text).join('')).toBe('Ich esse kein Schweinefleisch.');
+
+    const extra = scoreDictation('I do really not understand.', 'I do not understand.', en);
+    expect(extra.diff.filter((token) => token.status !== 'extra').map((token) => token.text).join('')).toBe('I do not understand.');
+
+    const punct = scoreDictation('hello world .', 'hello world .', { ...en, ignorePunctuation: false });
+    expect(punct.diff.map((token) => token.text).join('')).toBe('hello world.');
+  });
 });
 
 // ------------------------------------------------- Bewertung und Regeln ----

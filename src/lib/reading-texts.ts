@@ -4,6 +4,7 @@ import { type FSRSCardState } from './fsrs/types';
 import { bridgeText } from './languages/bridge';
 import { type PairDirection } from './languages/types';
 import { type UiLanguage } from './i18n';
+import { readingOf } from '@/data/vocab-helpers';
 import { type VocabEntry } from '@/data/vocab-types';
 import { contextualWord, entriesWithForm } from './vocabulary-forms';
 
@@ -132,15 +133,16 @@ export function tokenisiereFuerAntippen(
   const bedeutung = (e: VocabEntry) => bridgeText(e, bedeutungsSprache).text;
   if (latin) {
     let before = '';
-    for (const wort of text.split(/(\s+)/)) {
-      if (/^\s+$/.test(wort) || wort.length === 0) {
+    for (const wort of text.split(/(\s+|['’‘ʼ])/u)) {
+      if (wort.length === 0) continue;
+      if (/^(?:\s+|['’‘ʼ])$/u.test(wort)) {
         tokens.push({ text: wort });
         before += wort;
         continue;
       }
       const bloß = wort.replace(/[\p{P}\p{S}]/gu, '').toLowerCase();
       const entry = contextualWord(bloß, before, pool);
-      tokens.push(entry ? { text: wort, entry: { id: entry.id, term: entry.term, roman: entry.romanization, german: bedeutung(entry) } } : { text: wort });
+      tokens.push(entry ? { text: wort, entry: { id: entry.id, term: entry.term, roman: readingOf(entry) ?? '', german: bedeutung(entry) } } : { text: wort });
       before += wort;
     }
     return tokens;
@@ -169,7 +171,7 @@ export function tokenisiereFuerAntippen(
       flushRest();
       tokens.push({
         text: gefunden.term,
-        entry: { id: gefunden.id, term: gefunden.term, roman: gefunden.romanization, german: bedeutung(gefunden) },
+        entry: { id: gefunden.id, term: gefunden.term, roman: readingOf(gefunden) ?? '', german: bedeutung(gefunden) },
       });
       i += gefunden.term.length;
     } else {
@@ -192,8 +194,9 @@ export function poolWoerterDerSzene(
     const woerter = new Set(
       text
         .toLowerCase()
-        .replace(/[\p{P}\p{S}]/gu, ' ')
+        .replace(/[\p{P}\p{S}'’‘ʼ]/gu, ' ')
         .split(/\s+/)
+        .filter(Boolean)
     );
     const treffer = new Set([...woerter].flatMap((wort) => entriesWithForm(wort, pool)));
     return pool.filter((entry) => treffer.has(entry));
@@ -225,9 +228,13 @@ export function verstaendnisFragen(
   return reihen.map((zeile, i) => {
     if (i % 2 === 0) {
       // Bedeutungs-Frage: richtige Zeile + zwei fremde Zeilen.
-      const fremde = zeilen
-        .filter((t) => t.thai !== zeile.thai)
-        .map((t) => t.thai);
+      const fremde = [
+        ...new Set(
+          zeilen
+            .filter((t) => t.thai !== zeile.thai)
+            .map((t) => t.thai)
+        ),
+      ];
       const gesucht = shuffled(fremde, seededRandom(seed + i)).slice(0, 2);
       const optionen = shuffled([zeile.thai, ...gesucht], seededRandom(seed + i + 1));
       return {

@@ -94,12 +94,16 @@ export function vergleicheProduktion(
 
   // Akzent-Stufe: dieselben Wörter, aber ohne Diakritika gleich?
   const ohneDiakritik = language !== 'th';
-  const eingabeWeich = ohneDiakritik
-    ? normalisiere(input, { ohneAkzente: true })
-    : ohneAbstand(normalisiere(input, { ohneTonzeichen: true }));
-  const sollWeich = ohneDiakritik
-    ? normalisiere(ziel, { ohneAkzente: true })
-    : ohneAbstand(normalisiere(ziel, { ohneTonzeichen: true }));
+  const eingabeWeich = ohneAbstand(
+    ohneDiakritik
+      ? normalisiere(input, { ohneAkzente: true })
+      : normalisiere(input, { ohneTonzeichen: true })
+  );
+  const sollWeich = ohneAbstand(
+    ohneDiakritik
+      ? normalisiere(ziel, { ohneAkzente: true })
+      : normalisiere(ziel, { ohneTonzeichen: true })
+  );
   if (eingabeWeich === sollWeich) return ergebnis('accent');
 
   return ergebnis('wrong');

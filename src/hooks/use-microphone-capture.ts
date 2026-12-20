@@ -1,12 +1,11 @@
 import {
   requestRecordingPermissionsAsync,
-  setAudioModeAsync,
   useAudioStream,
   type AudioStreamBuffer,
 } from 'expo-audio';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { restorePlaybackAudioMode } from '@/lib/audio-mode';
+import { applyAudioMode, DUPLEX_AUDIO_MODE, restorePlaybackAudioMode } from '@/lib/audio-mode';
 import {
   captureDurationMs,
   int16PcmToMono,
@@ -83,6 +82,9 @@ export function useMicrophoneCapture(
   // Hat ein Start die iOS-Audiositzung auf Aufnahme gestellt? Dann muss jeder
   // Stopp sie zurück auf Wiedergabe bringen (lib/audio-mode.ts).
   const sessionTouchedRef = useRef(false);
+  // Serialisiert Starts auf dem geteilten nativen `stream`-Objekt, damit ein
+  // verspätetes altes `start()` nach Abbruch + Neustart nie den neuen Lauf stoppt.
+  const streamQueueRef = useRef<Promise<void>>(Promise.resolve());
 
   // Zustand nur setzen, solange die Komponente eingehängt ist (verspätete Callbacks nach dem Unmount).
   const updateView = useCallback((change: Partial<CaptureView>) => {
@@ -253,7 +255,9 @@ export function useMicrophoneCapture(
     },
     [clearTimer, resetBuffers, stopStream, updateView]
   );
-  finishRef.current = finish;
+  useEffect(() => {
+    finishRef.current = finish;
+  }, [finish]);
 
   // Harter Abbruch: Entwertet laufende Starts/Stopps über die Generation, stoppt den Stream und verwirft alles.
   const cancel = useCallback(() => {
@@ -315,33 +319,57 @@ export function useMicrophoneCapture(
       return false;
     }
 
-    try {
-      acceptingRef.current = true;
-      sessionTouchedRef.current = true;
-      await stream.start();
-      // SDK 57 AudioStream.start setzt unter iOS selbst .record. Erst danach
-      // auf playAndRecord umstellen; sonst bleibt Shadowing stumm.
-      if (allowPlayback && generation === generationRef.current && mountedRef.current) {
-        await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
-      }
-    } catch (error) {
-      acceptingRef.current = false;
-      try { stopStream(); } catch { /* Auch einen teilweise gestarteten Stream freigeben. */ }
-      if (generation !== generationRef.current || !mountedRef.current) return false;
-      statusRef.current = 'idle';
-      updateView({ status: 'idle', error: nativeStartError(error) });
-      return false;
-    }
-
-    if (generation !== generationRef.current || !mountedRef.current) {
-      acceptingRef.current = false;
+    const cleanupStaleStream = async () => {
       try {
-        stopStream();
+        stream.stop();
       } catch {
-        // Die Komponente wurde waehrend des nativen Starts abgebaut.
+        // Ein nie gestarteter oder bereits freigegebener Stream braucht nichts mehr.
+      } finally {
+        sessionTouchedRef.current = false;
+        await restorePlaybackAudioMode();
       }
-      return false;
-    }
+    };
+
+    const runStreamStart = streamQueueRef.current.then(async (): Promise<boolean> => {
+      if (generation !== generationRef.current || !mountedRef.current) return false;
+      try {
+        acceptingRef.current = true;
+        sessionTouchedRef.current = true;
+        await stream.start();
+        if (generation !== generationRef.current || !mountedRef.current) {
+          await cleanupStaleStream();
+          return false;
+        }
+        // SDK 57 AudioStream.start setzt unter iOS selbst .record. Erst danach
+        // auf playAndRecord umstellen; sonst bleibt Shadowing stumm.
+        if (allowPlayback) {
+          await applyAudioMode(DUPLEX_AUDIO_MODE, { throwOnError: true });
+        }
+      } catch (error) {
+        if (generation === generationRef.current) {
+          acceptingRef.current = false;
+          try { stopStream(); } catch { /* Auch einen teilweise gestarteten Stream freigeben. */ }
+          if (!mountedRef.current) return false;
+          statusRef.current = 'idle';
+          updateView({ status: 'idle', error: nativeStartError(error) });
+        } else {
+          await cleanupStaleStream();
+        }
+        return false;
+      }
+
+      if (generation !== generationRef.current || !mountedRef.current) {
+        await cleanupStaleStream();
+        return false;
+      }
+      return true;
+    });
+    streamQueueRef.current = runStreamStart.then(
+      () => undefined,
+      () => undefined
+    );
+
+    if (!(await runStreamStart)) return false;
 
     statusRef.current = 'recording';
     updateView({ status: 'recording' });

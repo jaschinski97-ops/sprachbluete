@@ -323,6 +323,14 @@ function vergleich(alt, neu) {
   return `${zeilen.join('\n')}\n`;
 }
 
+function validateWorkerCount(value) {
+  const count = Number(value);
+  if (!Number.isInteger(count) || count < 1) {
+    throw new Error(`Ungültige Worker-Anzahl: ${value} (erwartet ganze Zahl >= 1).`);
+  }
+  return count;
+}
+
 async function main() {
   const vergleichMit = argument('vergleich', null);
   if (vergleichMit) {
@@ -335,7 +343,7 @@ async function main() {
   }
   const korpus = path.resolve(String(argument('korpus', path.join(root, '_Local/tone-corpus'))));
   const name = String(argument('name', 'bewertung'));
-  const worker = Number(argument('worker', Math.min(6, os.cpus().length)));
+  const worker = validateWorkerCount(argument('worker', Math.max(1, Math.min(6, os.cpus().length))));
   const grenze = Number(argument('grenze', 0));
   const daten = JSON.parse(fs.readFileSync(path.join(korpus, 'corpus.json'), 'utf8'));
   let clips = daten.clips.filter((clip) => fs.existsSync(path.join(korpus, clip.file)));
@@ -349,14 +357,27 @@ async function main() {
   let erledigt = 0;
   const start = Date.now();
   const ergebnisse = (await Promise.all(teile.map((teil) => new Promise((fertig, fehler) => {
+    let abgeschlossen = false;
     const w = new Worker(__filename, { workerData: { clips: teil, korpus } });
     w.on('message', (nachricht) => {
       if (nachricht.fortschritt) {
         erledigt += 1;
         if (erledigt % 250 === 0) process.stderr.write(`${erledigt}/${clips.length} (${Math.round((Date.now() - start) / 1000)} s)\n`);
-      } else fertig(nachricht.ergebnisse);
+      } else {
+        abgeschlossen = true;
+        fertig(nachricht.ergebnisse);
+      }
     });
-    w.on('error', fehler);
+    w.on('error', (error) => {
+      if (abgeschlossen) return;
+      abgeschlossen = true;
+      fehler(error);
+    });
+    w.on('exit', (code) => {
+      if (abgeschlossen) return;
+      abgeschlossen = true;
+      fehler(new Error(`Worker beendet ohne Ergebnis (Exit-Code ${code}).`));
+    });
   })))).flat();
   fs.mkdirSync(ausgabe, { recursive: true });
   fs.writeFileSync(path.join(ausgabe, `${name}.json`), JSON.stringify({ name, korpus, clips: ergebnisse.length, ergebnisse }));
@@ -371,4 +392,4 @@ if (!isMainThread) {
   main().catch((error) => { console.error(error); process.exit(1); });
 }
 
-module.exports = { falscheFolgen, kategorie, signalKategorie, sollFuerKorpusClip, vergleich };
+module.exports = { falscheFolgen, kategorie, signalKategorie, sollFuerKorpusClip, validateWorkerCount, vergleich };

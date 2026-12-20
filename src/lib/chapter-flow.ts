@@ -174,6 +174,8 @@ export function defaultStage(
   finished: readonly string[],
   picked: LearningStage | null
 ): LearningStage {
+  if (picked) return picked;
+  if (!finished.includes(FOUNDATIONS_ID)) return 'beginner';
   const next = chapters.find((item) => !finished.includes(item.id)) ?? chapters[0];
-  return picked ?? (next ? stageForLevel(next.situation.level) : 'beginner');
+  return next ? stageForLevel(next.situation.level) : 'beginner';
 }

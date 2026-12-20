@@ -1,3 +1,4 @@
+import { readingOf } from '@/data/vocab-helpers';
 import type { VocabEntry } from '@/data/vocab-types';
 
 import { bridgeText } from '../languages/bridge';
@@ -52,7 +53,7 @@ function taskOf(entry: VocabEntry, direction: PairDirection): WordSpeakingTask {
   return {
     id: entry.id,
     term: entry.term,
-    roman: entry.romanization || entry.ipa || entry.term,
+    roman: readingOf(entry) ?? entry.ipa ?? '',
     meaning: bridgeText(entry, anchorOf(direction)).text,
   };
 }

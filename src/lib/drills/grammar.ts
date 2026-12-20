@@ -2,9 +2,7 @@ import { ZAEHLER_ITEMS, ZAEHLER_OPTIONEN, type ZaehlerItem } from '@/data/gramma
 import { POLITE_ITEMS, type PoliteItem } from '@/data/grammar-th';
 import { SER_ESTAR_ITEMS, type SerEstarItem } from '@/data/grammar-es';
 import { CONSONANT_MEANING_DE, THAI_CONSONANTS, type ThaiConsonant } from '@/data/thai-script';
-import { activeVocabularyFor } from '@/data/active-vocabulary';
-
-import { thaiConsonantKeyword, thaiConsonantSyllable } from '../foundations';
+import { MERKWORT_UMSCHRIFT, thaiConsonantKeyword, thaiConsonantSyllable } from '../foundations';
 import type { UiLanguage } from '../i18n/types';
 import { translate } from '../i18n';
 import { Random, shuffled } from './random';
@@ -130,13 +128,9 @@ function konsonantBedeutung(konsonant: ThaiConsonant, anchor: UiLanguage): strin
   return null;
 }
 
-/** Merkwort (Thai-Schrift) → Paiboon-Umschrift aus dem Thai-Wortschatz des Katalogs. */
+/** Merkwort (Thai-Schrift) → Paiboon-Umschrift aus der festen Tabelle in `foundations.ts`. */
 function thaiMerkwortUmschrift(): Map<string, string> {
-  return new Map(
-    activeVocabularyFor('th')
-      .filter((entry) => entry.romanization)
-      .map((entry) => [entry.term, entry.romanization])
-  );
+  return new Map(Object.entries(MERKWORT_UMSCHRIFT));
 }
 
 /**
